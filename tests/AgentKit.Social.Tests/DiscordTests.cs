@@ -397,16 +397,26 @@ public sealed class DiscordTests : IDisposable
     }
 
     [Fact]
-    public void One_webhook_in_two_threads_is_two_channels_and_one_with_no_thread_keeps_its_id()
+    public void A_threads_channel_id_is_the_webhooks_so_a_ledger_row_written_before_the_thread_was_sent_still_matches()
     {
         var url = new Uri($"https://discord.com/api/webhooks/1234567890/{WebhookToken}");
-        var channel = _host.Channels.Discord(new DiscordWebhook(url));
-        var a = _host.Channels.Discord(new DiscordWebhook(url) { ThreadId = "111" });
-        var b = _host.Channels.Discord(new DiscordWebhook(url) { ThreadId = "222" });
-        Assert.Equal("discord-webhook:1234567890", channel.Id);
-        Assert.Equal("discord-webhook:1234567890:thread:111", a.Id);
-        Assert.NotEqual(a.Id, b.Id);
-        Assert.DoesNotContain(WebhookToken, a.Id, StringComparison.Ordinal);
+        Assert.Equal("discord-webhook:1234567890", _host.Channels.Discord(new DiscordWebhook(url)).Id);
+        Assert.Equal("discord-webhook:1234567890", _host.Channels.Discord(new DiscordWebhook(url) { ThreadId = "111" }).Id);
+        Assert.Equal("discord-webhook:1234567890", _host.Channels.Discord(new DiscordWebhook(new Uri(url + "?thread_id=111"))).Id);
+    }
+
+    [Fact]
+    public async Task A_thread_post_whose_answer_names_no_server_asks_the_webhook_without_the_thread()
+    {
+        _host.Network.Respond = r => r.Method == HttpMethod.Post
+            ? FakeNetwork.Json(HttpStatusCode.OK, new { id = "555", channel_id = "888", webhook_id = "1234567890" })
+            : Discord(r);
+        var hook = new DiscordWebhook(new Uri($"https://discord.com/api/webhooks/1234567890/{WebhookToken}?thread_id=888"));
+        var result = await _host.Channels.Discord(hook).PostAsync(Post());
+        Assert.True(result.Posted, result.Failure?.Message);
+        Assert.Equal(HttpMethod.Get, _host.Network.Seen[1].Method);
+        Assert.Equal(new Uri($"https://discord.com/api/v10/webhooks/1234567890/{WebhookToken}"), _host.Network.Seen[1].Uri);
+        Assert.Equal(new Uri("https://discord.com/channels/999/888/555"), result.PostUrl);
     }
 
     [Fact]

@@ -64,12 +64,11 @@ internal sealed class DiscordChannel : ChannelBase
     public override string Network => SocialNetworks.Discord;
 
     /// <summary>
-    /// One webhook posting into two threads is two channels, so a post sent to one thread is never taken as already posted
-    /// in the other: a thread adds <c>:thread:&lt;id&gt;</c>. A webhook with no thread keeps the id it always had.
+    /// The webhook's id, whichever thread it posts into: a thread URL carried <c>?thread_id=</c> before the thread was
+    /// sent, so a ledger row written then must still match. One webhook in two threads is one channel here, as two
+    /// accounts on one Mastodon instance are: the host's channel key belongs in the idempotency key (PostEachAsync does it).
     /// </summary>
-    public override string Id => _webhook is null ? "discord:" + _bot!.ChannelId
-        : _webhook.ThreadId is { } thread ? $"discord-webhook:{_webhook.WebhookId}:thread:{thread}"
-        : "discord-webhook:" + _webhook.WebhookId;
+    public override string Id => _webhook is not null ? "discord-webhook:" + _webhook.WebhookId : "discord:" + _bot!.ChannelId;
 
     public override SocialIdempotency Idempotency { get; }
 

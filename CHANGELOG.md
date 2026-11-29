@@ -62,9 +62,9 @@ Per package, newest first. Versions are `0.1.<CI run number>`; an entry names th
   thread: the URL's `thread_id` was dropped. It is sent with Execute Webhook now, so the post lands in the thread and its
   address is the thread's. A `thread_id` that isn't one snowflake (empty, not digits, given twice) is refused.
 - **New:** `DiscordWebhook.ThreadId` (init): the thread an app keeps in its own settings, beside a URL without one. A
-  thread other than the URL's is refused rather than guessed. A threaded webhook's channel `Id` is
-  `discord-webhook:<id>:thread:<thread id>`, so a post sent to one thread is never read as already posted in another; a
-  webhook with no thread keeps its id.
+  thread other than the URL's is refused rather than guessed. The channel `Id` stays `discord-webhook:<id>` whatever
+  the thread, so a ledger row written before the thread was sent still matches; to post one post into two threads of
+  one webhook, put the host's channel key in the idempotency key (`PostEachAsync` does).
 - **Fixed:** a handler from the host's `ConfigureHttpClientDefaults` ran on the API client, so a standard resilience
   handler retried a 5xx up to three times: a second post on a network with no idempotency key. The API client clears
   those handlers now; retries are the ledger's. A handler the host adds to `SocialDefaults.ApiHttpClientName` by name
