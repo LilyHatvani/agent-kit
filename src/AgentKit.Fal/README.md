@@ -55,7 +55,9 @@ var cancel = await fal.CancelAsync(key, "fal-ai/flux-2", requestId, ct);      //
   for the same request (or the same refused endpoint or id) is said once; the memory keeps the 1,024 keys used
   last (a repeat counts as a use) and lets the least recent go, so a long-running host doesn't keep every request it
   ever looked at. A refused endpoint or id is never written into a line (an id can hold a line break) and is remembered
-  only as a SHA-256. Limit: a host polling more than 1,024 failing requests in turn says every poll, since each has been
+  only as a SHA-256: a refused call's key is `<step> <kind> <sha256 hex>` (80 characters at most), a sent request's is
+  `<step> <request id>` (207 at most), and at most 1,024 are kept. An endpoint is at most 256 characters; a longer one is
+  refused like any other that isn't fal's. Limit: a host polling more than 1,024 failing requests in turn says every poll, since each has been
   let go before it comes round again. Never a prompt, a body or a key.
 
 ## Where the two copies differed, and what the package kept

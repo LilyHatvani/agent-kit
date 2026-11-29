@@ -202,6 +202,16 @@ public sealed class PublisherTests : IDisposable
     }
 
     [Fact]
+    public async Task A_post_that_doesnt_fit_is_rejected_with_no_code_so_it_is_never_read_as_a_mismatch()
+    {
+        var results = await _host.Publisher.PostEachAsync("blog-post:56", [new("ch-x", X(), Post() with { Text = new string('a', 281) })]);
+
+        Assert.Equal(SocialFailureKind.Rejected, results[0].Result.Failure!.Kind);
+        Assert.Null(results[0].Result.Failure!.Code);
+        Assert.Empty(_host.Network.Seen);
+    }
+
+    [Fact]
     public async Task A_pending_row_under_another_account_stays_pending_with_its_token()
     {
         AnswerXAndDiscord();

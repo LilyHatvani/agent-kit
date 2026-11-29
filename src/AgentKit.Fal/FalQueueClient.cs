@@ -373,17 +373,19 @@ public sealed class FalQueueClient : IFalQueueClient, IDisposable
     {
         // The line never repeats what was refused: neither the endpoint nor the request id (checked after the endpoint,
         // so it can be anything, a line break included). The memory keys on a digest of both, so a poll that keeps asking
-        // says it once and a long id costs no memory.
-        Say(step, "(not a fal endpoint)", null, "nothing sent", Stopwatch.StartNew(), FalCallOutcome.Refused,
-            repeatKey: RepeatKey(step, "endpoint", endpoint, requestId));
+        // says it once and a long id costs no memory. With no log there is nothing to say, so nothing is hashed.
+        if (_log is not null)
+            Say(step, "(not a fal endpoint)", null, "nothing sent", Stopwatch.StartNew(), FalCallOutcome.Refused,
+                repeatKey: RepeatKey(step, "endpoint", endpoint, requestId));
         return new(FalCallOutcome.Refused, default, null, InvalidEndpoint);
     }
 
     private FalCall<T> NoSuchRequest<T>(FalCall<T> answer, string step, string endpoint, string requestId)
     {
         // The endpoint passed TryPaths (plain segments); the id did not pass and is never said.
-        Say(step, endpoint, null, "a request id that can't be fal's, nothing sent", Stopwatch.StartNew(), answer.Outcome,
-            repeatKey: RepeatKey(step, "id", endpoint, requestId));
+        if (_log is not null)
+            Say(step, endpoint, null, "a request id that can't be fal's, nothing sent", Stopwatch.StartNew(), answer.Outcome,
+                repeatKey: RepeatKey(step, "id", endpoint, requestId));
         return answer;
     }
 
@@ -418,9 +420,14 @@ public sealed class FalQueueClient : IFalQueueClient, IDisposable
         catch (ArgumentException) { (full, app) = ("", ""); return false; }
     }
 
+    /// <summary>The longest endpoint taken; fal's run to a few dozen characters, and a non-Ok line names the endpoint.</summary>
+    internal const int MaxEndpoint = 256;
+
     private static string[] Segments(string endpoint)
     {
-        var segments = (endpoint ?? "").Split('/');
+        if (endpoint is null || endpoint.Length > MaxEndpoint)
+            throw new ArgumentException($"a fal endpoint is owner/app[/path], at most {MaxEndpoint} characters", nameof(endpoint));
+        var segments = endpoint.Split('/');
         if (segments.Length < 2 || segments.Any(s => s.Length == 0 || s is "." or ".." || !IsPlainToken(s)))
             throw new ArgumentException("a fal endpoint is owner/app[/path], plain segments only", nameof(endpoint));
         return segments;

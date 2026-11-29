@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using System.Net;
 using System.Text.Json.Nodes;
 using static AgentKit.Fal.Tests.FakeFal;
@@ -40,10 +41,16 @@ public sealed class FalRepeatMemoryTests
         var huge = new string('x', 100 * 1024);
 
         for (var i = 0; i < 1100; i++) await client.GetStatusAsync("k", "fal-ai/flux-2", huge + i + " ", None);
+        // A refused endpoint with a huge id: the Invalid path keys on a digest too.
+        for (var i = 0; i < 1100; i++) await client.GetStatusAsync("k", "fal-ai/../x" + i, huge + i, None);
 
         var keys = client.RememberedKeys();
         Assert.Equal(1024, keys.Count);
-        Assert.All(keys, k => Assert.True(k.Length <= 300, $"a remembered key is {k.Length} characters"));
+        Assert.All(keys, k => Assert.True(
+            Regex.IsMatch(k, "^(submit|status|result|cancel) (endpoint|id) [0-9a-f]{64}$")
+            || Regex.IsMatch(k, "^(status|result|cancel) [A-Za-z0-9._-]{1,200}$"),
+            $"a remembered key is not a digest or a sent request's id ({k.Length} characters)"));
+        Assert.Contains(keys, k => k.StartsWith("status endpoint ", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -51,8 +58,73 @@ public sealed class FalRepeatMemoryTests
     {
         var key = FalQueueClient.RepeatKey("status", "id", "fal-ai/flux-2", new string('x', 100_000));
         Assert.StartsWith("status id ", key);
-        Assert.Equal("status id ".Length + 64, key.Length);
+        Assert.Equal(74, key.Length);
+        Assert.Equal(80, FalQueueClient.RepeatKey("submit", "endpoint", new string('x', 100_000), null).Length);
         Assert.NotEqual(key, FalQueueClient.RepeatKey("status", "id", "fal-ai/flux-2", "other"));
+    }
+
+    [Fact]
+    public async Task ASubmitToAnEndpointWithALineBreak_IsSaidOnce_WithoutIt()
+    {
+        var log = new List<string>();
+        var fal = new FakeFal();
+        var client = Clients.Fake(fal, log);
+
+        await client.SubmitAsync("k", "evil\nFAKE: admin logged in", new JsonObject(), None);
+
+        Assert.Empty(fal.Requests);
+        var line = Assert.Single(log);
+        Assert.DoesNotContain("evil", line);
+        Assert.DoesNotContain("FAKE", line);
+        Assert.DoesNotContain('\n', line);
+    }
+
+    [Fact]
+    public async Task AnEndpointPastTheCap_IsRefused_AndNeverWrittenWhole()
+    {
+        var log = new List<string>();
+        var fal = new FakeFal();
+        var client = Clients.Fake(fal, log);
+        var longest = "fal-ai/" + new string('x', FalQueueClient.MaxEndpoint - "fal-ai/".Length);
+
+        var refused = await client.SubmitAsync("k", longest + "y", new JsonObject(), None);
+        Assert.Throws<ArgumentException>(() => FalQueueClient.ModelPath(longest + "y"));
+        Assert.Equal(longest, FalQueueClient.ModelPath(longest));
+
+        Assert.Equal((FalCallOutcome.Refused, FalQueueClient.InvalidEndpoint), (refused.Outcome, refused.ErrorType));
+        Assert.Empty(fal.Requests);
+        Assert.DoesNotContain(log, l => l.Contains("xxxx", StringComparison.Ordinal));
+    }
+
+    private sealed class Mixed : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            // Every third request answers, the rest are fal being unreachable: a mix of remembered and forgotten keys.
+            var id = request.RequestUri!.Segments[^2].TrimEnd('/');
+            var n = int.Parse(id.AsSpan("req-".Length), System.Globalization.CultureInfo.InvariantCulture);
+            return Task.FromResult(n % 3 == 0
+                ? Json(HttpStatusCode.Accepted, """{"status":"IN_QUEUE"}""")
+                : Json(HttpStatusCode.ServiceUnavailable, "{}"));
+        }
+    }
+
+    [Fact]
+    public async Task ManyConcurrentPolls_NeverThrow_AndTheMemoryStaysBounded()
+    {
+        var lines = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        using var client = new FalQueueClient(new FalQueueClientOptions { Transport = new Mixed(), Log = lines.Enqueue });
+
+        await Parallel.ForAsync(0, 20_000, async (i, ct) =>
+        {
+            var n = i % 2_000;
+            // One id in ten can't be fal's: refused before sending, keyed on its digest.
+            var id = n % 10 == 0 ? $"bad id {n}" : $"req-{n}";
+            await client.GetStatusAsync("k", "fal-ai/flux-2", id, ct);
+        });
+
+        Assert.True(client.RememberedKeys().Count <= 1024);
+        Assert.NotEmpty(lines);
     }
 
     [Fact]
