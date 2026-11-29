@@ -357,6 +357,27 @@ public sealed class DiscordTests : IDisposable
     }
 
     [Fact]
+    public async Task A_forum_thread_webhook_posts_into_its_thread_and_links_the_post_there()
+    {
+        _host.Network.Respond = r => r.Method == HttpMethod.Post
+            ? FakeNetwork.Json(HttpStatusCode.OK, new { id = "555", channel_id = "888", guild_id = "999", webhook_id = "1234567890" })
+            : Discord(r);
+        var hook = new DiscordWebhook(new Uri($"https://discord.com/api/webhooks/1234567890/{WebhookToken}?thread_id=888"));
+        var result = await _host.Channels.Discord(hook).PostAsync(Post());
+        Assert.True(result.Posted, result.Failure?.Message);
+        Assert.Equal(new Uri($"https://discord.com/api/v10/webhooks/1234567890/{WebhookToken}?wait=true&thread_id=888"), _host.Network.Seen[0].Uri);
+        Assert.Equal(new Uri("https://discord.com/channels/999/888/555"), result.PostUrl);
+    }
+
+    [Fact]
+    public void A_thread_id_that_isnt_a_threads_id_is_refused_and_the_refusal_hides_the_token()
+    {
+        var e = Assert.Throws<ArgumentException>(() =>
+            new DiscordWebhook(new Uri($"https://discord.com/api/webhooks/1234567890/{WebhookToken}?thread_id=general")));
+        Assert.DoesNotContain(WebhookToken, e.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_canary_webhook_posts_to_discord_com_and_a_long_name_is_cut_to_80()
     {
         var hook = new DiscordWebhook(new Uri($"https://canary.discord.com/api/webhooks/1234567890/{WebhookToken}")) { Username = new string('n', 100) };

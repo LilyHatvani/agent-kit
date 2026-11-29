@@ -38,7 +38,12 @@ public static class Discord
     /// </summary>
     public static JsonObject NoMentions() => new() { ["parse"] = new JsonArray() };
 
-    /// <summary>The POST for <paramref name="message"/>. <c>?wait=true</c> makes Discord answer only once the message is posted.</summary>
+    /// <summary>
+    /// The POST for <paramref name="message"/>. <c>?wait=true</c> makes Discord answer only once the message is posted; a
+    /// webhook URL's <c>thread_id</c> (<see cref="DiscordWebhookAddress.ThreadId"/>) is kept, so a forum or thread webhook
+    /// posts into its thread. Check the URL with <see cref="WebhookRefusal"/> first: one it refuses is posted as given,
+    /// with <c>?wait=true</c> as its only query.
+    /// </summary>
     public static HttpRequestMessage Request(Uri webhook, ChannelMessage message, string username = "Agent Kit")
     {
         ArgumentNullException.ThrowIfNull(webhook);
@@ -55,7 +60,8 @@ public static class Discord
             ["embeds"] = new JsonArray(embed),
             ["allowed_mentions"] = NoMentions(),
         };
-        var url = new UriBuilder(webhook) { Query = "wait=true" }.Uri;
+        var thread = DiscordWebhookAddress.TryParse(webhook, out var address, out _) ? address.ThreadId : null;
+        var url = new UriBuilder(webhook) { Query = DiscordWebhookAddress.ExecuteQuery(thread) }.Uri;
         return new HttpRequestMessage(HttpMethod.Post, url) { Content = JsonContent.Create(payload) };
     }
 

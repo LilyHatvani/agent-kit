@@ -75,7 +75,9 @@ public sealed class MastodonAccount(Uri instance, string accessToken)
 /// <param name="url">
 /// The webhook URL, <c>https://discord.com/api/webhooks/&lt;id&gt;/&lt;token&gt;</c>. The token in it is the credential. It is
 /// read by AgentKit.Channels' <see cref="DiscordWebhookAddress"/>, the one reading of a webhook URL both packages use; a
-/// token shorter than 10 characters (a paste cut short) is refused here too. No refusal repeats the URL.
+/// token shorter than 10 characters (a paste cut short) is refused here too. A forum or thread webhook's
+/// <c>?thread_id=&lt;id&gt;</c> is kept, so the post lands in that thread; one that isn't a thread's id is refused. No
+/// refusal repeats the URL.
 /// </param>
 public sealed class DiscordWebhook(Uri url)
 {

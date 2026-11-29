@@ -17,16 +17,76 @@ public sealed class SharedPiecesTests
     [InlineData("https://discordapp.com/api/webhooks/1234567890/" + Token)]
     [InlineData("https://canary.discord.com/api/webhooks/1234567890/" + Token)]
     [InlineData("https://PTB.Discord.com/api/v9/webhooks/1234567890/" + Token)]
-    [InlineData("https://discord.com/api/v10/webhooks/1234567890/" + Token + "?thread_id=5")]
+    [InlineData("https://discord.com/api/v10/webhooks/1234567890/" + Token + "?wait=false")]
     public void A_webhook_in_any_form_discord_hands_out_reads_to_one_canonical_address(string url)
     {
         var address = DiscordWebhookAddress.Parse(new Uri(url));
         Assert.Equal("1234567890", address.Id);
         Assert.Equal(Token, address.Token);
+        Assert.Null(address.ThreadId);
         Assert.Equal(new Uri($"https://discord.com/api/v10/webhooks/1234567890/{Token}"), address.Uri);
         Assert.Equal(new Uri($"https://discord.com/api/v10/webhooks/1234567890/{Token}?wait=true"), address.ExecuteUri);
         Assert.DoesNotContain(Token, address.ToString(), StringComparison.Ordinal);
         Assert.Null(Discord.WebhookRefusal(new Uri(url)));
+    }
+
+    [Theory]
+    [InlineData("https://discord.com/api/webhooks/1234567890/" + Token + "?thread_id=987654321")]
+    [InlineData("https://discordapp.com/api/v10/webhooks/1234567890/" + Token + "?wait=true&thread_id=987654321")]
+    public void A_forum_thread_webhook_keeps_its_thread_so_the_post_lands_in_the_thread(string url)
+    {
+        var address = DiscordWebhookAddress.Parse(new Uri(url));
+        Assert.Equal("987654321", address.ThreadId);
+        Assert.Equal(new Uri($"https://discord.com/api/v10/webhooks/1234567890/{Token}?wait=true&thread_id=987654321"), address.ExecuteUri);
+        // Get Webhook with Token takes no thread: the webhook is the same one.
+        Assert.Equal(new Uri($"https://discord.com/api/v10/webhooks/1234567890/{Token}"), address.Uri);
+        Assert.Null(Discord.WebhookRefusal(new Uri(url)));
+
+        using var request = Discord.Request(new Uri(url), new ChannelMessage("post.published", "A title", "A body", null));
+        var query = request.RequestUri!.Query.TrimStart('?').Split('&');
+        Assert.Contains("wait=true", query);
+        Assert.Contains("thread_id=987654321", query);
+    }
+
+    [Theory]
+    [InlineData("?thread_id=")]
+    [InlineData("?thread_id=abc")]
+    [InlineData("?thread_id=+5")]
+    [InlineData("?thread_id=123456789012345678901")]
+    [InlineData("?thread_id=5&thread_id=6")]
+    public void A_thread_id_that_isnt_a_threads_id_is_refused_rather_than_posting_to_the_channel(string query)
+    {
+        var url = new Uri("https://discord.com/api/webhooks/1234567890/" + Token + query);
+        Assert.False(DiscordWebhookAddress.TryParse(url, out var address, out var refusal));
+        Assert.Null(address);
+        Assert.Equal(refusal, Discord.WebhookRefusal(url));
+        Assert.DoesNotContain(Token, refusal, StringComparison.Ordinal);
+
+        // Request still never throws: a URL WebhookRefusal refuses posts as given, with wait=true its only query.
+        using var request = Discord.Request(url, new ChannelMessage("post.published", "A title", "A body", null));
+        Assert.Equal("?wait=true", request.RequestUri!.Query);
+        Assert.Equal(url.AbsolutePath, request.RequestUri.AbsolutePath);
+    }
+
+    [Theory]
+    [InlineData("https://discord.com/api/webhooks/1234567890/" + Token)]
+    [InlineData("https://PTB.discord.com/api/v9/webhooks/1234567890/" + Token + "?wait=false#x")]
+    [InlineData("https://discord.com/api/webhooks/1234567890/" + Token + "/")]
+    [InlineData("https://hooks.example/api/webhooks/1234567890/" + Token)]
+    public void A_url_with_no_thread_posts_exactly_where_it_did_before(string url)
+    {
+        using var request = Discord.Request(new Uri(url), new ChannelMessage("post.published", "A title", "A body", null));
+        Assert.Equal(new UriBuilder(new Uri(url)) { Query = "wait=true" }.Uri, request.RequestUri);
+    }
+
+    [Theory]
+    [InlineData("?thread_id=%35", "5")]
+    [InlineData("?thread%5Fid=5", "5")]
+    [InlineData("?THREAD_ID=5", null)]
+    public void The_thread_is_read_from_the_query_as_Uri_gives_it(string query, string? thread)
+    {
+        var address = DiscordWebhookAddress.Parse(new Uri("https://discord.com/api/webhooks/1234567890/" + Token + query));
+        Assert.Equal(thread, address.ThreadId);
     }
 
     [Theory]
