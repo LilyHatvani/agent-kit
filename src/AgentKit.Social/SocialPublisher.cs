@@ -123,7 +123,9 @@ public sealed class SocialPublisher(ISocialPostLedger ledger)
 {
     /// <summary>
     /// The idempotency key of one post on one channel: <c>&lt;postKey&gt;:channel:&lt;channelKey&gt;</c>. Use the host's own
-    /// ids (the blog post's, the channel row's), never a network's, so the key survives a credential change.
+    /// ids (the blog post's, the channel row's), never a network's. After a credential change (a new webhook, an edited
+    /// handle) the ledger still holds the old account's row for that key: the post is refused rather than read as up
+    /// or sent twice, and a person checks the network before posting under a new key.
     /// </summary>
     public static string KeyFor(string postKey, string channelKey)
     {
@@ -138,9 +140,11 @@ public sealed class SocialPublisher(ISocialPostLedger ledger)
     /// Each delivery's post carries <see cref="KeyFor"/> of the shared <paramref name="postKey"/> and its
     /// <see cref="SocialDelivery.ChannelKey"/>, whatever key it came with, so a retry of the whole set skips the
     /// channels that are already up and resumes the rest.
+    /// A delivery whose key was used before with another account (a regenerated webhook, a changed handle, a bot swapped
+    /// for a webhook) is that delivery's <see cref="SocialFailureKind.Rejected"/>, never an exception that would take the
+    /// other channels' results with it.
     /// </summary>
     /// <exception cref="ArgumentException">Two deliveries share a channel key.</exception>
-    /// <exception cref="InvalidOperationException">A channel key was used before with another channel.</exception>
     public async Task<IReadOnlyList<SocialDeliveryResult>> PostEachAsync(string postKey, IEnumerable<SocialDelivery> deliveries,
         bool resendUnconfirmed = false, CancellationToken cancellationToken = default)
     {
@@ -152,7 +156,18 @@ public sealed class SocialPublisher(ISocialPostLedger ledger)
         var results = await Task.WhenAll(list.Select(async d =>
         {
             var post = d.Post with { IdempotencyKey = KeyFor(postKey, d.ChannelKey) };
-            var result = await PostAsync(d.Channel, post, resendUnconfirmed, cancellationToken).ConfigureAwait(false);
+            SocialPostResult result;
+            try
+            {
+                result = await PostAsync(d.Channel, post, resendUnconfirmed, cancellationToken).ConfigureAwait(false);
+            }
+            catch (SocialChannelMismatchException)
+            {
+                // The ledger's row for this key names another account: nothing was sent. Whether the earlier post is up
+                // is for a person to check on the network; a new key then posts afresh.
+                result = SocialPostResult.Failed(SocialFailureKind.Rejected,
+                    "This post's key belongs to another account on this channel: check the network, then post under a new key.");
+            }
             return new SocialDeliveryResult(d.ChannelKey, d.Channel, result);
         })).ConfigureAwait(false);
         return results;
@@ -162,7 +177,7 @@ public sealed class SocialPublisher(ISocialPostLedger ledger)
     /// Posts <paramref name="post"/> to <paramref name="channel"/> once. <paramref name="resendUnconfirmed"/>: a person
     /// checked the network after an <see cref="SocialFailureKind.Unconfirmed"/> and found nothing, so send again.
     /// </summary>
-    /// <exception cref="InvalidOperationException">The key was used for another channel.</exception>
+    /// <exception cref="SocialChannelMismatchException">The key was used for another channel (an <see cref="InvalidOperationException"/>).</exception>
     public async Task<SocialPostResult> PostAsync(ISocialChannel channel, SocialPost post, bool resendUnconfirmed = false,
         CancellationToken cancellationToken = default)
     {
@@ -183,7 +198,7 @@ public sealed class SocialPublisher(ISocialPostLedger ledger)
             State = SocialAttemptState.Pending,
         }, cancellationToken).ConfigureAwait(false);
         if (!string.Equals(record.ChannelId, channel.Id, StringComparison.Ordinal))
-            throw new InvalidOperationException($"The idempotency key {post.IdempotencyKey} belongs to channel {record.ChannelId}, not {channel.Id}.");
+            throw new SocialChannelMismatchException($"The idempotency key {post.IdempotencyKey} belongs to channel {record.ChannelId}, not {channel.Id}.");
         if (record.State == SocialAttemptState.Posted)
             return SocialPostResult.Success(record.PostId ?? "", record.PostUrl, alreadyPosted: true);
 
@@ -206,4 +221,21 @@ public sealed class SocialPublisher(ISocialPostLedger ledger)
         }
         return result;
     }
+}
+
+/// <summary>
+/// An idempotency key's ledger row names another channel than the one it is posted to now: the key was reused, or the
+/// channel's account changed since (a regenerated webhook, an edited handle). <see cref="SocialPublisher.PostAsync"/>
+/// throws it; <see cref="SocialPublisher.PostEachAsync"/> answers it as that delivery's refusal.
+/// </summary>
+public sealed class SocialChannelMismatchException : InvalidOperationException
+{
+    /// <summary>A mismatch, said in <paramref name="message"/> (channel ids only: they hold no secret).</summary>
+    public SocialChannelMismatchException(string message) : base(message) { }
+
+    /// <summary>For serializers and analyzers; use the message constructor.</summary>
+    public SocialChannelMismatchException() { }
+
+    /// <summary>For serializers and analyzers; use the message constructor.</summary>
+    public SocialChannelMismatchException(string message, Exception innerException) : base(message, innerException) { }
 }

@@ -148,7 +148,73 @@ public sealed class PublisherTests : IDisposable
         _host.Network.Respond = _ => FakeNetwork.Json(HttpStatusCode.Created, new { data = new { id = "1" } });
         await _host.Publisher.PostAsync(X(), Post());
         var discord = _host.Channels.Discord(new DiscordWebhook(new Uri("https://discord.com/api/webhooks/1/abcdefghijklmnop")));
-        await Assert.ThrowsAsync<InvalidOperationException>(() => _host.Publisher.PostAsync(discord, Post()));
+        await Assert.ThrowsAsync<SocialChannelMismatchException>(() => _host.Publisher.PostAsync(discord, Post()));
+    }
+
+    private const string HookToken = "abcdefghijklmnop";
+
+    private ISocialChannel Hook(string id, string? thread = null) =>
+        _host.Channels.Discord(new DiscordWebhook(new Uri($"https://discord.com/api/webhooks/{id}/{HookToken}" + (thread is null ? "" : "?thread_id=" + thread))));
+
+    private void AnswerXAndDiscord() => _host.Network.Respond = r => r.Uri.Host switch
+    {
+        "api.x.com" => FakeNetwork.Json(HttpStatusCode.Created, new { data = new { id = "1" } }),
+        "discord.com" when r.Method == HttpMethod.Post => FakeNetwork.Json(HttpStatusCode.OK, new { id = "5", channel_id = "7", guild_id = "9" }),
+        _ => FakeNetwork.Json(HttpStatusCode.OK, new { guild_id = "9" }),
+    };
+
+    [Fact]
+    public async Task A_channel_whose_account_changed_is_that_deliverys_refusal_and_the_others_still_answer()
+    {
+        AnswerXAndDiscord();
+        await _host.Publisher.PostEachAsync("blog-post:50", [new("ch-x", X(), Post()), new("ch-discord", Hook("1"), Post())]);
+        var sent = _host.Network.Seen.Count;
+
+        // The webhook was deleted and made again: same channel row, a new webhook id.
+        var rerun = await _host.Publisher.PostEachAsync("blog-post:50", [new("ch-x", X(), Post()), new("ch-discord", Hook("2"), Post())]);
+
+        Assert.True(rerun[0].Result.AlreadyPosted);
+        Assert.Equal(SocialFailureKind.Rejected, rerun[1].Result.Failure!.Kind);
+        Assert.False(rerun[1].Result.Failure!.MayHavePosted);
+        Assert.Equal(sent, _host.Network.Seen.Count);
+        // PostAsync on its own still throws: one call, one channel, the caller's mistake to see.
+        await Assert.ThrowsAsync<SocialChannelMismatchException>(() =>
+            _host.Publisher.PostAsync(Hook("2"), Post(SocialPublisher.KeyFor("blog-post:50", "ch-discord"))));
+    }
+
+    [Fact]
+    public async Task One_webhook_in_two_threads_through_two_channel_rows_posts_twice_once_into_each_thread()
+    {
+        AnswerXAndDiscord();
+        var results = await _host.Publisher.PostEachAsync("blog-post:51",
+            [new("ch-thread-a", Hook("1", "111"), Post()), new("ch-thread-b", Hook("1", "222"), Post())]);
+
+        Assert.All(results, r => Assert.True(r.Result.Posted, r.Result.Failure?.Message));
+        var posts = _host.Network.Seen.Where(s => s.Method == HttpMethod.Post).Select(s => s.Uri.Query).OrderBy(q => q, StringComparer.Ordinal).ToArray();
+        Assert.Equal(["?wait=true&thread_id=111", "?wait=true&thread_id=222"], posts);
+        Assert.Equal(SocialAttemptState.Posted, _host.Ledger.Find(SocialPublisher.KeyFor("blog-post:51", "ch-thread-a"))!.State);
+        Assert.Equal(SocialAttemptState.Posted, _host.Ledger.Find(SocialPublisher.KeyFor("blog-post:51", "ch-thread-b"))!.State);
+    }
+
+    [Fact]
+    public async Task A_pending_row_written_before_the_thread_was_sent_still_matches_its_threaded_webhook()
+    {
+        AnswerXAndDiscord();
+        var key = SocialPublisher.KeyFor("blog-post:52", "ch-discord");
+        // A row the published version wrote for the same ?thread_id URL: the id it had then, the answer lost.
+        await _host.Ledger.BeginAsync(new SocialAttemptRecord
+        {
+            IdempotencyKey = key,
+            ChannelId = "discord-webhook:1",
+            Token = "earlier-try",
+            StartedAt = DateTimeOffset.UtcNow.AddMinutes(-30),
+            State = SocialAttemptState.Pending,
+        }, CancellationToken.None);
+
+        var rerun = await _host.Publisher.PostEachAsync("blog-post:52", [new("ch-discord", Hook("1", "888"), Post())]);
+
+        Assert.Equal(SocialFailureKind.Unconfirmed, rerun[0].Result.Failure!.Kind);
+        Assert.Empty(_host.Network.Seen);
     }
 
     [Fact]

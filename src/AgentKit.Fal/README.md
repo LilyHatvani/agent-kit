@@ -44,15 +44,16 @@ var cancel = await fal.CancelAsync(key, "fal-ai/flux-2", requestId, ct);      //
   proxy when one is set, as both copies did.
 - **Every answer is read strictly.** A property given twice (`{"request_id":"a","request_id":"b"}`) makes an answer
   unreadable: `Ambiguous` for a submit, `Transient` for a read, never an exception after fal took the job. An answer
-  past 4 MiB is not read either.
+  past 4 MiB is not read either. An answer is decoded as UTF-8 (RFC 8259), whatever charset it names: an unknown one
+  (`charset=bogus`) no longer throws out of a submit fal took.
 - **fal's text is never kept.** `ErrorType` is fal's `error_type`, else the first `detail[n].type`, else the
   `X-Fal-Error-Type` header, and only when it is a plain identifier (64 characters at most). fal's messages can quote the
   prompt.
 - **Logs** (`Options.Log`): one line per call that did not answer Ok, including one refused before anything was sent (a
   key no header can carry, an endpoint or request id that can't be fal's, which are not repeated). It gives the step,
   endpoint, status or failure, latency, request id and the outcome it was taken as. A read failing the same way again
-  for the same request is said once; past 1,024 remembered requests the memory starts over, so a long-running host
-  doesn't keep every request it ever looked at. Never a prompt, a body or a key.
+  for the same request (or the same refused endpoint or id) is said once; the memory keeps the 1,024 requests said
+  last and lets the oldest go, so a long-running host doesn't keep every request it ever looked at. Never a prompt, a body or a key.
 
 ## Where the two copies differed, and what the package kept
 

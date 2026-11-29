@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
 using System.Net;
@@ -86,7 +85,9 @@ public sealed class FalQueueClient : IFalQueueClient, IDisposable
     private const int MaxRemembered = 1024;
     private readonly HttpClient _reads, _submits;
     private readonly Action<string>? _log;
-    private readonly ConcurrentDictionary<string, string> _said = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (string Said, LinkedListNode<string> Node)> _said = new(StringComparer.Ordinal);
+    private readonly LinkedList<string> _saidOrder = new();
+    private readonly Lock _saidGate = new();
 
     /// <summary>A client for fal's queue (or the loopback mock <paramref name="options"/> names).</summary>
     /// <exception cref="ArgumentException">The override is not an http(s) address on a loopback IP literal.</exception>
@@ -140,7 +141,7 @@ public sealed class FalQueueClient : IFalQueueClient, IDisposable
     public Task<FalCall<FalSubmitted>> SubmitAsync(string apiKey, string endpoint, JsonObject input, FalSubmitOptions? options, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(input);
-        if (!TryPaths(endpoint, out var full, out _)) return Task.FromResult(Invalid<FalSubmitted>("submit", null));
+        if (!TryPaths(endpoint, out var full, out _)) return Task.FromResult(Invalid<FalSubmitted>("submit", endpoint, null));
         int? startTimeout = options?.StartTimeoutSeconds is > 0 and var seconds ? seconds : null;
         return SendAsync(apiKey, () =>
         {
@@ -160,8 +161,8 @@ public sealed class FalQueueClient : IFalQueueClient, IDisposable
     /// <inheritdoc />
     public Task<FalCall<FalJobState>> GetStatusAsync(string apiKey, string endpoint, string requestId, CancellationToken ct)
     {
-        if (!TryPaths(endpoint, out _, out var app)) return Task.FromResult(Invalid<FalJobState>("status", null));
-        if (!IsRequestId(requestId)) return Task.FromResult(NoSuchRequest(new FalCall<FalJobState>(FalCallOutcome.NotFound), "status", endpoint));
+        if (!TryPaths(endpoint, out _, out var app)) return Task.FromResult(Invalid<FalJobState>("status", endpoint, requestId));
+        if (!IsRequestId(requestId)) return Task.FromResult(NoSuchRequest(new FalCall<FalJobState>(FalCallOutcome.NotFound), "status", endpoint, requestId));
         return SendAsync(apiKey, () => new HttpRequestMessage(HttpMethod.Get, new Uri(QueueBase, $"{app}/requests/{Uri.EscapeDataString(requestId)}/status")),
             endpoint, "status", requestId, idempotent: true, (code, body) =>
             {
@@ -184,8 +185,8 @@ public sealed class FalQueueClient : IFalQueueClient, IDisposable
     /// <inheritdoc />
     public Task<FalCall<FalResult>> GetResultAsync(string apiKey, string endpoint, string requestId, CancellationToken ct)
     {
-        if (!TryPaths(endpoint, out _, out var app)) return Task.FromResult(Invalid<FalResult>("result", null));
-        if (!IsRequestId(requestId)) return Task.FromResult(NoSuchRequest(new FalCall<FalResult>(FalCallOutcome.NotFound), "result", endpoint));
+        if (!TryPaths(endpoint, out _, out var app)) return Task.FromResult(Invalid<FalResult>("result", endpoint, requestId));
+        if (!IsRequestId(requestId)) return Task.FromResult(NoSuchRequest(new FalCall<FalResult>(FalCallOutcome.NotFound), "result", endpoint, requestId));
         return SendAsync(apiKey, () => new HttpRequestMessage(HttpMethod.Get, new Uri(QueueBase, $"{app}/requests/{Uri.EscapeDataString(requestId)}")),
             endpoint, "result", requestId, idempotent: true, (code, body) => JsonNode.Parse(body, documentOptions: Parsing) is JsonObject root ? (true, new FalResult(root)) : (false, null!), ct);
     }
@@ -193,8 +194,8 @@ public sealed class FalQueueClient : IFalQueueClient, IDisposable
     /// <inheritdoc />
     public Task<FalCall<FalCancel>> CancelAsync(string apiKey, string endpoint, string requestId, CancellationToken ct)
     {
-        if (!TryPaths(endpoint, out _, out var app)) return Task.FromResult(Invalid<FalCancel>("cancel", null));
-        if (!IsRequestId(requestId)) return Task.FromResult(NoSuchRequest(new FalCall<FalCancel>(FalCallOutcome.Ok, FalCancel.NotFound), "cancel", endpoint));
+        if (!TryPaths(endpoint, out _, out var app)) return Task.FromResult(Invalid<FalCancel>("cancel", endpoint, requestId));
+        if (!IsRequestId(requestId)) return Task.FromResult(NoSuchRequest(new FalCall<FalCancel>(FalCallOutcome.Ok, FalCancel.NotFound), "cancel", endpoint, requestId));
         return SendAsync(apiKey, () => new HttpRequestMessage(HttpMethod.Put, new Uri(QueueBase, $"{app}/requests/{Uri.EscapeDataString(requestId)}/cancel")),
             endpoint, "cancel", requestId, idempotent: true, (code, _) => code switch
             {
@@ -250,7 +251,10 @@ public sealed class FalQueueClient : IFalQueueClient, IDisposable
             string body;
             try
             {
-                body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                // As bytes, decoded as UTF-8 (RFC 8259: JSON exchanged between systems is UTF-8), never by the charset the
+                // answer names: an unknown one (charset=bogus) made ReadAsStringAsync throw InvalidOperationException
+                // past every catch here, out of a submit fal had taken.
+                body = Utf8(await response.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false));
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -298,28 +302,22 @@ public sealed class FalQueueClient : IFalQueueClient, IDisposable
                 Say(step, endpoint, requestId, $"http {code}, an answer that cannot be read", clock, unreadable);
                 return new FalCall<T>(unreadable, default, code);
             }
-            if (requestId is not null) _said.TryRemove($"{step} {requestId}", out _); // a later failure is said again
+            if (requestId is not null) Forget($"{step} {requestId}"); // a later failure is said again
             return new FalCall<T>(FalCallOutcome.Ok, read.Value, code);
         }
     }
 
     /// <summary>
     /// A line for a call that did not answer Ok. A read that fails the same way as the last time for that request (fal
-    /// unreachable, looked at every few seconds) is said once, until it answers Ok again.
+    /// unreachable, looked at every few seconds) is said once, until it answers Ok again. What makes two lines the same
+    /// call is the request by default; a refusal before sending names its own repeat key (the endpoint, or the endpoint
+    /// and the id). With no key, every line is said.
     /// </summary>
-    private void Say(string step, string endpoint, string? requestId, string what, Stopwatch clock, FalCallOutcome outcome)
+    private void Say(string step, string endpoint, string? requestId, string what, Stopwatch clock, FalCallOutcome outcome, string? repeatKey = null)
     {
         if (_log is null) return;
-        if (requestId is not null)
-        {
-            var said = $"{what} {outcome}";
-            var key = $"{step} {requestId}";
-            if (_said.TryGetValue(key, out var last) && last == said) return;
-            // A request that never answers Ok again keeps its line: start over past a bound, so a long-running host
-            // doesn't keep every request it ever looked at. At worst a repeat is said once more.
-            if (_said.Count >= MaxRemembered) _said.Clear();
-            _said[key] = said;
-        }
+        var key = repeatKey ?? (requestId is null ? null : $"{step} {requestId}");
+        if (key is not null && !Remember(key, $"{what} {outcome}")) return;
         try
         {
             _log($"fal {step} {endpoint}{(requestId is null ? "" : $" request {requestId}")}: {what} in {clock.ElapsedMilliseconds.ToString(CultureInfo.InvariantCulture)} ms, taken as {outcome}");
@@ -329,15 +327,54 @@ public sealed class FalQueueClient : IFalQueueClient, IDisposable
 #pragma warning restore CA1031
     }
 
-    private FalCall<T> Invalid<T>(string step, string? requestId)
+    /// <summary>
+    /// Whether <paramref name="said"/> is new for <paramref name="key"/> (then it is remembered). The memory keeps the
+    /// <see cref="MaxRemembered"/> keys said last and lets the oldest go, so a host that polls many failing requests
+    /// still says each once, and a long-running one doesn't keep every request it ever looked at.
+    /// </summary>
+    private bool Remember(string key, string said)
     {
-        Say(step, "(not a fal endpoint)", requestId, "nothing sent", Stopwatch.StartNew(), FalCallOutcome.Refused);
+        lock (_saidGate)
+        {
+            if (_said.TryGetValue(key, out var last))
+            {
+                if (last.Said == said) return false;
+                _saidOrder.Remove(last.Node);
+            }
+            else if (_said.Count >= MaxRemembered && _saidOrder.First is { } oldest)
+            {
+                _said.Remove(oldest.Value);
+                _saidOrder.RemoveFirst();
+            }
+            _said[key] = (said, _saidOrder.AddLast(key));
+            return true;
+        }
+    }
+
+    private void Forget(string key)
+    {
+        lock (_saidGate)
+        {
+            if (_said.Remove(key, out var last)) _saidOrder.Remove(last.Node);
+        }
+    }
+
+    /// <summary>JSON's bytes as text: UTF-8, a leading byte-order mark dropped; a byte that isn't UTF-8 reads as U+FFFD.</summary>
+    internal static string Utf8(byte[] bytes) =>
+        bytes.AsSpan().StartsWith((ReadOnlySpan<byte>)[0xEF, 0xBB, 0xBF]) ? Encoding.UTF8.GetString(bytes, 3, bytes.Length - 3) : Encoding.UTF8.GetString(bytes);
+
+    private FalCall<T> Invalid<T>(string step, string endpoint, string? requestId)
+    {
+        // The line never repeats what was refused, but the memory keys on it, so a poll that keeps asking says it once.
+        Say(step, "(not a fal endpoint)", requestId, "nothing sent", Stopwatch.StartNew(), FalCallOutcome.Refused,
+            repeatKey: $"{step} endpoint {endpoint} {requestId}");
         return new(FalCallOutcome.Refused, default, null, InvalidEndpoint);
     }
 
-    private FalCall<T> NoSuchRequest<T>(FalCall<T> answer, string step, string endpoint)
+    private FalCall<T> NoSuchRequest<T>(FalCall<T> answer, string step, string endpoint, string requestId)
     {
-        Say(step, endpoint, null, "a request id that can't be fal's, nothing sent", Stopwatch.StartNew(), answer.Outcome);
+        Say(step, endpoint, null, "a request id that can't be fal's, nothing sent", Stopwatch.StartNew(), answer.Outcome,
+            repeatKey: $"{step} id {endpoint} {requestId}");
         return answer;
     }
 
