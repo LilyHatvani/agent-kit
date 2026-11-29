@@ -30,7 +30,21 @@ public enum SocialFailureKind
 /// <param name="Message">What happened, in a sentence; the network's own message where it gave one, trimmed. Never holds a credential.</param>
 /// <param name="RetryAfter">How long the network asked to wait, for <see cref="SocialFailureKind.RateLimited"/>.</param>
 /// <param name="MayHavePosted">Whether the request may have reached the network and been acted on (a timeout, a lost or unreadable answer, a server error).</param>
-public sealed record SocialFailure(SocialFailureKind Kind, string Message, TimeSpan? RetryAfter = null, bool MayHavePosted = false);
+public sealed record SocialFailure(SocialFailureKind Kind, string Message, TimeSpan? RetryAfter = null, bool MayHavePosted = false)
+{
+    /// <summary>A machine-readable reason within <see cref="Kind"/> where a host may act on it (<see cref="SocialFailureCodes"/>); null otherwise.</summary>
+    public string? Code { get; init; }
+}
+
+/// <summary>The <see cref="SocialFailure.Code"/> values.</summary>
+public static class SocialFailureCodes
+{
+    /// <summary>
+    /// <see cref="SocialFailureKind.Rejected"/> by <see cref="SocialPublisher.PostEachAsync"/>: the post's key has a ledger row for another
+    /// account on this channel (a regenerated webhook, an edited handle). Nothing was sent; check the network, then post under a new key.
+    /// </summary>
+    public const string ChannelMismatch = "channel_mismatch";
+}
 
 /// <summary>What became of a post: up, with the network's id and address, or failed with a <see cref="SocialFailure"/>.</summary>
 public sealed record SocialPostResult

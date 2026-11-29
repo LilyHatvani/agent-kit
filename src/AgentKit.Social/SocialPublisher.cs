@@ -141,7 +141,7 @@ public sealed class SocialPublisher(ISocialPostLedger ledger)
     /// <see cref="SocialDelivery.ChannelKey"/>, whatever key it came with, so a retry of the whole set skips the
     /// channels that are already up and resumes the rest.
     /// A delivery whose key was used before with another account (a regenerated webhook, a changed handle, a bot swapped
-    /// for a webhook) is that delivery's <see cref="SocialFailureKind.Rejected"/>, never an exception that would take the
+    /// for a webhook) is that delivery's <see cref="SocialFailureKind.Rejected"/> with <see cref="SocialFailureCodes.ChannelMismatch"/>, never an exception that would take the
     /// other channels' results with it.
     /// </summary>
     /// <exception cref="ArgumentException">Two deliveries share a channel key.</exception>
@@ -165,8 +165,9 @@ public sealed class SocialPublisher(ISocialPostLedger ledger)
             {
                 // The ledger's row for this key names another account: nothing was sent. Whether the earlier post is up
                 // is for a person to check on the network; a new key then posts afresh.
-                result = SocialPostResult.Failed(SocialFailureKind.Rejected,
-                    "This post's key belongs to another account on this channel: check the network, then post under a new key.");
+                result = SocialPostResult.Failed(new SocialFailure(SocialFailureKind.Rejected,
+                    "This post's key belongs to another account on this channel: check the network, then post under a new key.")
+                { Code = SocialFailureCodes.ChannelMismatch });
             }
             return new SocialDeliveryResult(d.ChannelKey, d.Channel, result);
         })).ConfigureAwait(false);

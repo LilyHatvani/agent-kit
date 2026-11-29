@@ -141,7 +141,7 @@ public sealed class FalHardeningTests
         var client = Clients.Fake(fal, log);
 
         await client.SubmitAsync("fal-id\nsecret-4242", "fal-ai/flux-2", new JsonObject(), None);
-        await client.GetStatusAsync("k", "fal-ai/../admin", "r", None);
+        await client.GetStatusAsync("k", "fal-ai/../admin", "evil-id", None);
         await client.GetResultAsync("k", "fal-ai/flux-2", "../../evil", None);
 
         Assert.Empty(fal.Requests);

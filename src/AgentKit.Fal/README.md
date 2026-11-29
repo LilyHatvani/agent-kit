@@ -52,8 +52,11 @@ var cancel = await fal.CancelAsync(key, "fal-ai/flux-2", requestId, ct);      //
 - **Logs** (`Options.Log`): one line per call that did not answer Ok, including one refused before anything was sent (a
   key no header can carry, an endpoint or request id that can't be fal's, which are not repeated). It gives the step,
   endpoint, status or failure, latency, request id and the outcome it was taken as. A read failing the same way again
-  for the same request (or the same refused endpoint or id) is said once; the memory keeps the 1,024 requests said
-  last and lets the oldest go, so a long-running host doesn't keep every request it ever looked at. Never a prompt, a body or a key.
+  for the same request (or the same refused endpoint or id) is said once; the memory keeps the 1,024 keys used
+  last (a repeat counts as a use) and lets the least recent go, so a long-running host doesn't keep every request it
+  ever looked at. A refused endpoint or id is never written into a line (an id can hold a line break) and is remembered
+  only as a SHA-256. Limit: a host polling more than 1,024 failing requests in turn says every poll, since each has been
+  let go before it comes round again. Never a prompt, a body or a key.
 
 ## Where the two copies differed, and what the package kept
 

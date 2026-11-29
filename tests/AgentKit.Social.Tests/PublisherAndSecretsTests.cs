@@ -175,11 +175,73 @@ public sealed class PublisherTests : IDisposable
 
         Assert.True(rerun[0].Result.AlreadyPosted);
         Assert.Equal(SocialFailureKind.Rejected, rerun[1].Result.Failure!.Kind);
+        Assert.Equal(SocialFailureCodes.ChannelMismatch, rerun[1].Result.Failure!.Code);
         Assert.False(rerun[1].Result.Failure!.MayHavePosted);
         Assert.Equal(sent, _host.Network.Seen.Count);
         // PostAsync on its own still throws: one call, one channel, the caller's mistake to see.
         await Assert.ThrowsAsync<SocialChannelMismatchException>(() =>
             _host.Publisher.PostAsync(Hook("2"), Post(SocialPublisher.KeyFor("blog-post:50", "ch-discord"))));
+    }
+
+    [Fact]
+    public async Task A_refused_mismatch_leaves_the_posted_row_as_it_was_and_the_old_account_still_reads_it_as_up()
+    {
+        AnswerXAndDiscord();
+        var key = SocialPublisher.KeyFor("blog-post:53", "ch-discord");
+        await _host.Publisher.PostEachAsync("blog-post:53", [new("ch-discord", Hook("1"), Post())]);
+        var row = _host.Ledger.Find(key);
+        var sent = _host.Network.Seen.Count;
+
+        var refused = await _host.Publisher.PostEachAsync("blog-post:53", [new("ch-discord", Hook("2"), Post())]);
+        var back = await _host.Publisher.PostEachAsync("blog-post:53", [new("ch-discord", Hook("1"), Post())]);
+
+        Assert.Equal(SocialFailureCodes.ChannelMismatch, refused[0].Result.Failure!.Code);
+        Assert.True(back[0].Result.AlreadyPosted);
+        Assert.Equal(sent, _host.Network.Seen.Count);
+        Assert.Equal(row, _host.Ledger.Find(key));
+    }
+
+    [Fact]
+    public async Task A_pending_row_under_another_account_stays_pending_with_its_token()
+    {
+        AnswerXAndDiscord();
+        var key = SocialPublisher.KeyFor("blog-post:54", "ch-discord");
+        var pending = new SocialAttemptRecord
+        {
+            IdempotencyKey = key,
+            ChannelId = "discord-webhook:1",
+            Token = "earlier-try",
+            StartedAt = DateTimeOffset.UtcNow.AddMinutes(-5),
+            State = SocialAttemptState.Pending,
+        };
+        await _host.Ledger.BeginAsync(pending, CancellationToken.None);
+
+        var refused = await _host.Publisher.PostEachAsync("blog-post:54", [new("ch-discord", Hook("2"), Post())]);
+
+        Assert.Equal(SocialFailureCodes.ChannelMismatch, refused[0].Result.Failure!.Code);
+        Assert.Equal(pending, _host.Ledger.Find(key));
+        Assert.Empty(_host.Network.Seen);
+    }
+
+    [Fact]
+    public async Task A_failed_row_under_the_old_account_is_no_claim_so_the_new_account_posts_and_owns_the_key()
+    {
+        AnswerXAndDiscord();
+        var key = SocialPublisher.KeyFor("blog-post:55", "ch-discord");
+        await _host.Ledger.BeginAsync(new SocialAttemptRecord
+        {
+            IdempotencyKey = key,
+            ChannelId = "discord-webhook:1",
+            Token = "failed-try",
+            StartedAt = DateTimeOffset.UtcNow.AddMinutes(-5),
+            State = SocialAttemptState.Failed,
+        }, CancellationToken.None);
+
+        var result = await _host.Publisher.PostEachAsync("blog-post:55", [new("ch-discord", Hook("2"), Post())]);
+
+        Assert.True(result[0].Result.Posted, result[0].Result.Failure?.Message);
+        Assert.Equal("discord-webhook:2", _host.Ledger.Find(key)!.ChannelId);
+        Assert.Equal(SocialAttemptState.Posted, _host.Ledger.Find(key)!.State);
     }
 
     [Fact]

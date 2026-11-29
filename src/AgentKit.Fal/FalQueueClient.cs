@@ -329,8 +329,10 @@ public sealed class FalQueueClient : IFalQueueClient, IDisposable
 
     /// <summary>
     /// Whether <paramref name="said"/> is new for <paramref name="key"/> (then it is remembered). The memory keeps the
-    /// <see cref="MaxRemembered"/> keys said last and lets the oldest go, so a host that polls many failing requests
-    /// still says each once, and a long-running one doesn't keep every request it ever looked at.
+    /// <see cref="MaxRemembered"/> keys used last (a repeat counts as a use) and lets the least recent go, so a host
+    /// polling a set of failing requests that fits says each once, and a long-running one doesn't keep every request it
+    /// ever looked at. A host cycling through more failing requests than that, in turn, says every poll: each key has
+    /// been let go before it comes round again.
     /// </summary>
     private bool Remember(string key, string said)
     {
@@ -338,8 +340,12 @@ public sealed class FalQueueClient : IFalQueueClient, IDisposable
         {
             if (_said.TryGetValue(key, out var last))
             {
-                if (last.Said == said) return false;
                 _saidOrder.Remove(last.Node);
+                if (last.Said == said)
+                {
+                    _said[key] = (said, _saidOrder.AddLast(last.Node.Value));
+                    return false;
+                }
             }
             else if (_said.Count >= MaxRemembered && _saidOrder.First is { } oldest)
             {
@@ -365,17 +371,33 @@ public sealed class FalQueueClient : IFalQueueClient, IDisposable
 
     private FalCall<T> Invalid<T>(string step, string endpoint, string? requestId)
     {
-        // The line never repeats what was refused, but the memory keys on it, so a poll that keeps asking says it once.
-        Say(step, "(not a fal endpoint)", requestId, "nothing sent", Stopwatch.StartNew(), FalCallOutcome.Refused,
-            repeatKey: $"{step} endpoint {endpoint} {requestId}");
+        // The line never repeats what was refused: neither the endpoint nor the request id (checked after the endpoint,
+        // so it can be anything, a line break included). The memory keys on a digest of both, so a poll that keeps asking
+        // says it once and a long id costs no memory.
+        Say(step, "(not a fal endpoint)", null, "nothing sent", Stopwatch.StartNew(), FalCallOutcome.Refused,
+            repeatKey: RepeatKey(step, "endpoint", endpoint, requestId));
         return new(FalCallOutcome.Refused, default, null, InvalidEndpoint);
     }
 
     private FalCall<T> NoSuchRequest<T>(FalCall<T> answer, string step, string endpoint, string requestId)
     {
+        // The endpoint passed TryPaths (plain segments); the id did not pass and is never said.
         Say(step, endpoint, null, "a request id that can't be fal's, nothing sent", Stopwatch.StartNew(), answer.Outcome,
-            repeatKey: $"{step} id {endpoint} {requestId}");
+            repeatKey: RepeatKey(step, "id", endpoint, requestId));
         return answer;
+    }
+
+    /// <summary>A bounded repeat key for what was refused: the step, the kind, and a SHA-256 of the refused text.</summary>
+    internal static string RepeatKey(string step, string kind, string? endpoint, string? requestId)
+    {
+        var digest = System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes($"{endpoint}\n{requestId}"));
+        return $"{step} {kind} {Convert.ToHexStringLower(digest)}";
+    }
+
+    /// <summary>The repeat keys remembered now (tests: the memory's bound and what it holds).</summary>
+    internal IReadOnlyList<string> RememberedKeys()
+    {
+        lock (_saidGate) return [.. _saidOrder];
     }
 
     // --- pure pieces (tested on their own) ---

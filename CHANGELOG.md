@@ -68,8 +68,9 @@ Per package, newest first. Versions are `0.1.<CI run number>`; an entry names th
 - **Fixed:** `PostEachAsync` threw `InvalidOperationException` out of the whole set when one delivery's key had a ledger
   row for another account (a regenerated Slack or Discord webhook, an edited Bluesky handle, a bot swapped for a
   webhook), so every retry lost every channel's result. That delivery is now `Rejected` ("check the network, then post
-  under a new key") and the others answer as usual. `PostAsync` still throws, now `SocialChannelMismatchException` (an
-  `InvalidOperationException`).
+  under a new key", `SocialFailure.Code` = `SocialFailureCodes.ChannelMismatch`) and the others answer as usual. The
+  row is left as it was. `PostAsync` still throws, now `SocialChannelMismatchException` (an `InvalidOperationException`).
+- **New:** `SocialFailure.Code` (init, null by default), a machine-readable reason within a kind; `SocialFailureCodes`.
 - **Fixed:** a handler from the host's `ConfigureHttpClientDefaults` ran on the API client, so a standard resilience
   handler retried a 5xx up to three times: a second post on a network with no idempotency key. The API client clears
   those handlers now; retries are the ledger's. A handler the host adds to `SocialDefaults.ApiHttpClientName` by name
