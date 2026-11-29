@@ -83,10 +83,27 @@ public sealed class DiscordWebhook(Uri url)
 {
     private const int MinToken = 10;
 
-    internal DiscordWebhookAddress Address { get; } = Read(url);
+    internal DiscordWebhookAddress Address { get; private init; } = Read(url);
 
     /// <summary>The webhook's id (not secret).</summary>
     public string WebhookId => Address.Id;
+
+    /// <summary>
+    /// The thread the post lands in (a forum post or a thread, a snowflake): the URL's <c>?thread_id=</c>, or this when the
+    /// app keeps the thread in its own settings. Null (or left out) keeps the URL's. A thread other than the URL's is
+    /// refused rather than guessed; so is one that isn't a thread's id. No refusal repeats the URL.
+    /// </summary>
+    public string? ThreadId
+    {
+        get => Address.ThreadId;
+        init
+        {
+            if (value is null || value == Address.ThreadId) return;
+            if (Address.ThreadId is not null)
+                throw new ArgumentException("The webhook URL names another thread: give the thread once, in the URL or here.", nameof(ThreadId));
+            Address = Address.WithThread(value);
+        }
+    }
 
     internal string Token => Address.Token;
 

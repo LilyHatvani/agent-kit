@@ -65,6 +65,17 @@ public static class Discord
         return new HttpRequestMessage(HttpMethod.Post, url) { Content = JsonContent.Create(payload) };
     }
 
+    /// <summary>
+    /// The POST for <paramref name="message"/> to <paramref name="webhook"/>'s <see cref="DiscordWebhookAddress.ExecuteUri"/>:
+    /// on Discord's versioned API, with <c>?wait=true</c> and the address's thread, whether it came with the URL or from
+    /// <see cref="DiscordWebhookAddress.WithThread"/>.
+    /// </summary>
+    public static HttpRequestMessage Request(DiscordWebhookAddress webhook, ChannelMessage message, string username = "Agent Kit")
+    {
+        ArgumentNullException.ThrowIfNull(webhook);
+        return Request(webhook.ExecuteUri, message, username);
+    }
+
     /// <summary>Discord markdown escaped: <c>\ * _ ~ ` | &gt; # - [ ] ( ) &lt; @</c> each get a backslash, so text shows as typed.</summary>
     public static string Escape(string text)
     {

@@ -370,6 +370,46 @@ public sealed class DiscordTests : IDisposable
     }
 
     [Fact]
+    public async Task A_thread_kept_in_the_apps_settings_posts_into_that_thread()
+    {
+        _host.Network.Respond = r => r.Method == HttpMethod.Post
+            ? FakeNetwork.Json(HttpStatusCode.OK, new { id = "555", channel_id = "888", guild_id = "999", webhook_id = "1234567890" })
+            : Discord(r);
+        var hook = new DiscordWebhook(new Uri($"https://discord.com/api/webhooks/1234567890/{WebhookToken}")) { ThreadId = "888" };
+        Assert.Equal("888", hook.ThreadId);
+        var result = await _host.Channels.Discord(hook).PostAsync(Post());
+        Assert.True(result.Posted, result.Failure?.Message);
+        Assert.Equal(new Uri($"https://discord.com/api/v10/webhooks/1234567890/{WebhookToken}?wait=true&thread_id=888"), _host.Network.Seen[0].Uri);
+        Assert.Equal(new Uri("https://discord.com/channels/999/888/555"), result.PostUrl);
+    }
+
+    [Fact]
+    public void A_thread_in_settings_matches_the_urls_or_is_refused_rather_than_guessed()
+    {
+        var url = new Uri($"https://discord.com/api/webhooks/1234567890/{WebhookToken}?thread_id=888");
+        Assert.Equal("888", new DiscordWebhook(url) { ThreadId = "888" }.ThreadId);
+        Assert.Equal("888", new DiscordWebhook(url) { ThreadId = null }.ThreadId);
+        var other = Assert.Throws<ArgumentException>(() => new DiscordWebhook(url) { ThreadId = "777" });
+        Assert.DoesNotContain(WebhookToken, other.Message, StringComparison.Ordinal);
+        var bad = Assert.Throws<ArgumentException>(() =>
+            new DiscordWebhook(new Uri($"https://discord.com/api/webhooks/1234567890/{WebhookToken}")) { ThreadId = "general" });
+        Assert.DoesNotContain(WebhookToken, bad.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void One_webhook_in_two_threads_is_two_channels_and_one_with_no_thread_keeps_its_id()
+    {
+        var url = new Uri($"https://discord.com/api/webhooks/1234567890/{WebhookToken}");
+        var channel = _host.Channels.Discord(new DiscordWebhook(url));
+        var a = _host.Channels.Discord(new DiscordWebhook(url) { ThreadId = "111" });
+        var b = _host.Channels.Discord(new DiscordWebhook(url) { ThreadId = "222" });
+        Assert.Equal("discord-webhook:1234567890", channel.Id);
+        Assert.Equal("discord-webhook:1234567890:thread:111", a.Id);
+        Assert.NotEqual(a.Id, b.Id);
+        Assert.DoesNotContain(WebhookToken, a.Id, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_thread_id_that_isnt_a_threads_id_is_refused_and_the_refusal_hides_the_token()
     {
         var e = Assert.Throws<ArgumentException>(() =>

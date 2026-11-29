@@ -92,12 +92,23 @@ public sealed class DiscordWebhookAddress
         return true;
     }
 
+    /// <summary>
+    /// This webhook posting into <paramref name="threadId"/> (a forum post or a thread, a snowflake) when its URL didn't name
+    /// one: the thread an app keeps in its own settings, beside the URL. Null posts to the channel. A copy: this address
+    /// keeps its own thread. An <see cref="ArgumentException"/> that never repeats the token when the id isn't a thread's.
+    /// </summary>
+    public DiscordWebhookAddress WithThread(string? threadId)
+    {
+        if (threadId is not null && !IsSnowflake(threadId)) throw new ArgumentException(ThreadRefusal, nameof(threadId));
+        return new DiscordWebhookAddress(Id, Token, threadId);
+    }
+
     /// <summary>Reads <paramref name="url"/>; an <see cref="ArgumentException"/> that never repeats it when it isn't a Discord webhook URL.</summary>
     public static DiscordWebhookAddress Parse(Uri url) =>
         TryParse(url, out var address, out var refusal) ? address : throw new ArgumentException(refusal, nameof(url));
 
     /// <inheritdoc />
-    public override string ToString() => $"Discord webhook {Id} (token hidden)";
+    public override string ToString() => ThreadId is null ? $"Discord webhook {Id} (token hidden)" : $"Discord webhook {Id} in thread {ThreadId} (token hidden)";
 
     /// <summary>
     /// The query's <c>thread_id</c>: none (null, true), one snowflake (true), or anything else (false: empty, not digits,

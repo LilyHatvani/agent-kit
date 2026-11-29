@@ -48,6 +48,10 @@ Per package, newest first. Versions are `0.1.<CI run number>`; an entry names th
 - **Fixed:** a forum or thread webhook (`DiscordWebhook` with `?thread_id=<id>`) posted to the channel above the
   thread: the URL's `thread_id` was dropped. It is sent with Execute Webhook now, so the post lands in the thread and its
   address is the thread's. A `thread_id` that isn't one snowflake (empty, not digits, given twice) is refused.
+- **New:** `DiscordWebhook.ThreadId` (init): the thread an app keeps in its own settings, beside a URL without one. A
+  thread other than the URL's is refused rather than guessed. A threaded webhook's channel `Id` is
+  `discord-webhook:<id>:thread:<thread id>`, so a post sent to one thread is never read as already posted in another; a
+  webhook with no thread keeps its id.
 - **Fixed:** a handler from the host's `ConfigureHttpClientDefaults` ran on the API client, so a standard resilience
   handler retried a 5xx up to three times: a second post on a network with no idempotency key. The API client clears
   those handlers now; retries are the ledger's. A handler the host adds to `SocialDefaults.ApiHttpClientName` by name
@@ -127,6 +131,9 @@ Per package, newest first. Versions are `0.1.<CI run number>`; an entry names th
     Both send `wait=true&thread_id=<id>` now; new `DiscordWebhookAddress.ThreadId`. The canonical `Uri` (Get Webhook)
     still carries no thread. `Discord.WebhookRefusal` refuses a `thread_id` that isn't one snowflake (empty, not digits,
     past 64 bits, given twice), since posting to the channel instead is the bug.
+  - New: `DiscordWebhookAddress.WithThread(id)` (a copy posting into that thread; null for the channel) and
+    `Discord.Request(DiscordWebhookAddress, …)`, which posts to the address's `ExecuteUri`. `ToString()` names the thread,
+    never the token; `Parse(address.ExecuteUri)` reads back the same webhook and thread.
   - `StandardWebhooks.Verify` threw `ArgumentOutOfRangeException` on a `webhook-timestamp` past the year 9999
     (`99999999999999`): it built a `DateTimeOffset` from it. The timestamp is compared as seconds now, so such a
     delivery is stale and refused. New, for receivers: `StandardWebhooks.IsFresh(timestamp, now)` (the same check on its
