@@ -75,6 +75,15 @@ public sealed class FalQueueClient : IFalQueueClient, IDisposable
     public const string StartTimeoutHeader = "X-Fal-Request-Start-Timeout";
 
     private const int MaxAnswerBytes = 4 * 1024 * 1024;
+
+    /// <summary>
+    /// How fal's answers are parsed: a property given twice is a JsonException (an answer that can't be read), never a
+    /// lazy JsonObject that throws ArgumentException later, after a submit was taken.
+    /// </summary>
+    internal static readonly JsonDocumentOptions Parsing = new() { AllowDuplicateProperties = false };
+
+    /// <summary>How many requests' last failure line is remembered for the once-only rule before it starts over.</summary>
+    private const int MaxRemembered = 1024;
     private readonly HttpClient _reads, _submits;
     private readonly Action<string>? _log;
     private readonly ConcurrentDictionary<string, string> _said = new(StringComparer.Ordinal);
@@ -91,16 +100,22 @@ public sealed class FalQueueClient : IFalQueueClient, IDisposable
         var wrap = options.WrapTransport ?? (h => h);
         var timeout = options.Timeout ?? DefaultTimeout;
         var own = options.Transport is null;
-        _reads = new HttpClient(options.Transport ?? wrap(NewTransport()), disposeHandler: own) { Timeout = timeout, MaxResponseContentBufferSize = MaxAnswerBytes };
-        _submits = new HttpClient(options.Transport ?? wrap(NewTransport(pooled: false)), disposeHandler: own) { Timeout = timeout, MaxResponseContentBufferSize = MaxAnswerBytes };
+        // A mock is on this machine: no proxy, which would carry the key in clear over http to wherever it sits.
+        var useProxy = options.LoopbackOverride is null;
+        _reads = new HttpClient(options.Transport ?? wrap(NewTransport(pooled: true, useProxy)), disposeHandler: own) { Timeout = timeout, MaxResponseContentBufferSize = MaxAnswerBytes };
+        _submits = new HttpClient(options.Transport ?? wrap(NewTransport(pooled: false, useProxy)), disposeHandler: own) { Timeout = timeout, MaxResponseContentBufferSize = MaxAnswerBytes };
     }
 
     /// <summary>Where every request goes: fal's queue, or the loopback mock.</summary>
     public Uri QueueBase { get; }
 
-    /// <summary>The client's own transport: no redirects followed, no cookies, no decompression, connections renewed every few minutes (or never reused).</summary>
-    internal static SocketsHttpHandler NewTransport(bool pooled = true) => new()
+    /// <summary>
+    /// The client's own transport: no redirects followed, no cookies, no decompression, connections renewed every few
+    /// minutes (or never reused); the system proxy only for fal itself, never for a loopback mock.
+    /// </summary>
+    internal static SocketsHttpHandler NewTransport(bool pooled = true, bool useProxy = true) => new()
     {
+        UseProxy = useProxy,
         AllowAutoRedirect = false,
         UseCookies = false,
         AutomaticDecompression = DecompressionMethods.None,
@@ -125,7 +140,7 @@ public sealed class FalQueueClient : IFalQueueClient, IDisposable
     public Task<FalCall<FalSubmitted>> SubmitAsync(string apiKey, string endpoint, JsonObject input, FalSubmitOptions? options, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(input);
-        if (!TryPaths(endpoint, out var full, out _)) return Task.FromResult(Invalid<FalSubmitted>());
+        if (!TryPaths(endpoint, out var full, out _)) return Task.FromResult(Invalid<FalSubmitted>("submit", null));
         int? startTimeout = options?.StartTimeoutSeconds is > 0 and var seconds ? seconds : null;
         return SendAsync(apiKey, () =>
         {
@@ -135,7 +150,7 @@ public sealed class FalQueueClient : IFalQueueClient, IDisposable
             return post;
         }, endpoint, "submit", null, idempotent: false, (code, body) =>
         {
-            var root = JsonNode.Parse(body) as JsonObject;
+            var root = JsonNode.Parse(body, documentOptions: Parsing) as JsonObject;
             return root?["request_id"] is JsonValue id && id.TryGetValue<string>(out var text) && IsRequestId(text)
                 ? (true, new FalSubmitted(text, AddressOf(root["status_url"]), AddressOf(root["response_url"]), AddressOf(root["cancel_url"])))
                 : (false, null!);
@@ -145,12 +160,12 @@ public sealed class FalQueueClient : IFalQueueClient, IDisposable
     /// <inheritdoc />
     public Task<FalCall<FalJobState>> GetStatusAsync(string apiKey, string endpoint, string requestId, CancellationToken ct)
     {
-        if (!TryPaths(endpoint, out _, out var app)) return Task.FromResult(Invalid<FalJobState>());
-        if (!IsRequestId(requestId)) return Task.FromResult(new FalCall<FalJobState>(FalCallOutcome.NotFound));
+        if (!TryPaths(endpoint, out _, out var app)) return Task.FromResult(Invalid<FalJobState>("status", null));
+        if (!IsRequestId(requestId)) return Task.FromResult(NoSuchRequest(new FalCall<FalJobState>(FalCallOutcome.NotFound), "status", endpoint));
         return SendAsync(apiKey, () => new HttpRequestMessage(HttpMethod.Get, new Uri(QueueBase, $"{app}/requests/{Uri.EscapeDataString(requestId)}/status")),
             endpoint, "status", requestId, idempotent: true, (code, body) =>
             {
-                if (JsonNode.Parse(body) is not JsonObject root) return (false, null!);
+                if (JsonNode.Parse(body, documentOptions: Parsing) is not JsonObject root) return (false, null!);
                 FalJobPhase? phase = TextOf(root["status"]) switch
                 {
                     "IN_QUEUE" => FalJobPhase.InQueue,
@@ -169,17 +184,17 @@ public sealed class FalQueueClient : IFalQueueClient, IDisposable
     /// <inheritdoc />
     public Task<FalCall<FalResult>> GetResultAsync(string apiKey, string endpoint, string requestId, CancellationToken ct)
     {
-        if (!TryPaths(endpoint, out _, out var app)) return Task.FromResult(Invalid<FalResult>());
-        if (!IsRequestId(requestId)) return Task.FromResult(new FalCall<FalResult>(FalCallOutcome.NotFound));
+        if (!TryPaths(endpoint, out _, out var app)) return Task.FromResult(Invalid<FalResult>("result", null));
+        if (!IsRequestId(requestId)) return Task.FromResult(NoSuchRequest(new FalCall<FalResult>(FalCallOutcome.NotFound), "result", endpoint));
         return SendAsync(apiKey, () => new HttpRequestMessage(HttpMethod.Get, new Uri(QueueBase, $"{app}/requests/{Uri.EscapeDataString(requestId)}")),
-            endpoint, "result", requestId, idempotent: true, (code, body) => JsonNode.Parse(body) is JsonObject root ? (true, new FalResult(root)) : (false, null!), ct);
+            endpoint, "result", requestId, idempotent: true, (code, body) => JsonNode.Parse(body, documentOptions: Parsing) is JsonObject root ? (true, new FalResult(root)) : (false, null!), ct);
     }
 
     /// <inheritdoc />
     public Task<FalCall<FalCancel>> CancelAsync(string apiKey, string endpoint, string requestId, CancellationToken ct)
     {
-        if (!TryPaths(endpoint, out _, out var app)) return Task.FromResult(Invalid<FalCancel>());
-        if (!IsRequestId(requestId)) return Task.FromResult(new FalCall<FalCancel>(FalCallOutcome.Ok, FalCancel.NotFound));
+        if (!TryPaths(endpoint, out _, out var app)) return Task.FromResult(Invalid<FalCancel>("cancel", null));
+        if (!IsRequestId(requestId)) return Task.FromResult(NoSuchRequest(new FalCall<FalCancel>(FalCallOutcome.Ok, FalCancel.NotFound), "cancel", endpoint));
         return SendAsync(apiKey, () => new HttpRequestMessage(HttpMethod.Put, new Uri(QueueBase, $"{app}/requests/{Uri.EscapeDataString(requestId)}/cancel")),
             endpoint, "cancel", requestId, idempotent: true, (code, _) => code switch
             {
@@ -195,7 +210,11 @@ public sealed class FalQueueClient : IFalQueueClient, IDisposable
         Func<int, string, (bool Ok, T Value)> parse, CancellationToken ct, bool cancelAnswers = false)
     {
         // A key no header can carry is a refused key, sent nowhere.
-        if (!IsSendableKey(apiKey)) return new FalCall<T>(FalCallOutcome.Unauthorized);
+        if (!IsSendableKey(apiKey))
+        {
+            Say(step, endpoint, requestId, "the key can't be sent in a header, sent nowhere", Stopwatch.StartNew(), FalCallOutcome.Unauthorized);
+            return new FalCall<T>(FalCallOutcome.Unauthorized);
+        }
         using var request = make();
         request.Headers.Authorization = new AuthenticationHeaderValue("Key", apiKey.Trim());
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
@@ -273,6 +292,7 @@ public sealed class FalQueueClient : IFalQueueClient, IDisposable
             (bool Ok, T Value) read;
             try { read = parse(code, body); }
             catch (JsonException) { read = (false, default!); }
+            catch (ArgumentException) { read = (false, default!); } // a lazy JsonObject's duplicate key, should Parsing ever allow one
             if (!read.Ok)
             {
                 Say(step, endpoint, requestId, $"http {code}, an answer that cannot be read", clock, unreadable);
@@ -295,6 +315,9 @@ public sealed class FalQueueClient : IFalQueueClient, IDisposable
             var said = $"{what} {outcome}";
             var key = $"{step} {requestId}";
             if (_said.TryGetValue(key, out var last) && last == said) return;
+            // A request that never answers Ok again keeps its line: start over past a bound, so a long-running host
+            // doesn't keep every request it ever looked at. At worst a repeat is said once more.
+            if (_said.Count >= MaxRemembered) _said.Clear();
             _said[key] = said;
         }
         try
@@ -306,7 +329,17 @@ public sealed class FalQueueClient : IFalQueueClient, IDisposable
 #pragma warning restore CA1031
     }
 
-    private static FalCall<T> Invalid<T>() => new(FalCallOutcome.Refused, default, null, InvalidEndpoint);
+    private FalCall<T> Invalid<T>(string step, string? requestId)
+    {
+        Say(step, "(not a fal endpoint)", requestId, "nothing sent", Stopwatch.StartNew(), FalCallOutcome.Refused);
+        return new(FalCallOutcome.Refused, default, null, InvalidEndpoint);
+    }
+
+    private FalCall<T> NoSuchRequest<T>(FalCall<T> answer, string step, string endpoint)
+    {
+        Say(step, endpoint, null, "a request id that can't be fal's, nothing sent", Stopwatch.StartNew(), answer.Outcome);
+        return answer;
+    }
 
     // --- pure pieces (tested on their own) ---
 
@@ -346,7 +379,7 @@ public sealed class FalQueueClient : IFalQueueClient, IDisposable
     {
         try
         {
-            if (JsonNode.Parse(body) is not JsonObject root) return null;
+            if (JsonNode.Parse(body, documentOptions: Parsing) is not JsonObject root) return null;
             if (Identifier(root["error_type"]) is { } type) return type;
             if (root["detail"] is JsonArray detail)
                 foreach (var item in detail)
@@ -354,6 +387,7 @@ public sealed class FalQueueClient : IFalQueueClient, IDisposable
             return null;
         }
         catch (JsonException) { return null; }
+        catch (ArgumentException) { return null; }
     }
 
     private static string? Identifier(JsonNode? node) => Identifier(TextOf(node));
