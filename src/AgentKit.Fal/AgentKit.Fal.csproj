@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>AgentKit.Fal</RootNamespace>
+    <IsPackable>true</IsPackable>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <PackageId>AgentKit.Fal</PackageId>
+    <Description>fal.ai's queue API (submit, status, result, cancel) as outcomes, never exceptions: a submit whose fate is unknown is Ambiguous so it is never paid twice, the key only ever goes to fal or a loopback mock, and fal's text is never kept, only its error type.</Description>
+    <PackageTags>fal;fal.ai;queue;image-generation;http</PackageTags>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="README.md" Pack="true" PackagePath="\" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The client's pure pieces (its paths, its key and error-type rules, its own transport) are tested on their own. -->
+    <InternalsVisibleTo Include="AgentKit.Fal.Tests" />
+  </ItemGroup>
+
+</Project>

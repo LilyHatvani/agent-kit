@@ -9,6 +9,7 @@
     <Project Path="src/AgentKit.Channels/AgentKit.Channels.csproj" />
     <Project Path="src/AgentKit.Mail/AgentKit.Mail.csproj" />
     <Project Path="src/AgentKit.Export/AgentKit.Export.csproj" />
+    <Project Path="src/AgentKit.Fal/AgentKit.Fal.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/AgentKit.McpOAuth.Tests/AgentKit.McpOAuth.Tests.csproj" />
@@ -20,5 +21,6 @@
     <Project Path="tests/AgentKit.Channels.Tests/AgentKit.Channels.Tests.csproj" />
     <Project Path="tests/AgentKit.Mail.Tests/AgentKit.Mail.Tests.csproj" />
     <Project Path="tests/AgentKit.Export.Tests/AgentKit.Export.Tests.csproj" />
+    <Project Path="tests/AgentKit.Fal.Tests/AgentKit.Fal.Tests.csproj" />
   </Folder>
 </Solution>

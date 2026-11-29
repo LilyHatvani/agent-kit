@@ -2,6 +2,19 @@
 
 Per package, newest first. Versions are `0.1.<CI run number>`; an entry names the first version that carries it.
 
+## AgentKit.Fal
+
+### Unreleased
+
+- **First release.** `FalQueueClient` (`IFalQueueClient`): fal.ai's queue API, submit, status, result and cancel,
+  answered as outcomes (`Ok`, `Unauthorized`, `Refused`, `NotFound`, `Transient`, `Ambiguous`), never exceptions.
+  A submit whose fate is unknown is `Ambiguous`, so it is never paid twice. A submit rides a connection of its own. The
+  key goes only to `https://queue.fal.run/` or a loopback IP literal (`LoopbackAddress`), status, result and cancel
+  use the owner/app path, and redirects are never followed. Only fal's error type is kept, never its text.
+  `FalSubmitOptions.StartTimeoutSeconds` sends fal's start deadline. `FalResult` is the answer whole, with
+  `ImageUrls()` and `FlaggedNsfw()`. Lifted from Echo of Dreams' and the vision studio's copies; the README lists
+  where they differed and what each consumer changes to move over.
+
 ## AgentKit.Export
 
 ### Unreleased
