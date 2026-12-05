@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>AgentKit.Storage</RootNamespace>
+    <IsPackable>true</IsPackable>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <PackageId>AgentKit.Storage</PackageId>
+    <Description>Presigned URLs for an S3-compatible bucket (AWS S3, Cloudflare R2, Tigris / Railway buckets, MinIO) on the BCL: AWS Signature Version 4 in its query-string form, with a PUT that signs Content-Length and Content-Type, so the bucket takes exactly the size and type the server agreed to or refuses the upload. A GET can sign the response's Content-Disposition and Content-Type. Path-style or virtual-hosted, the endpoint's own scheme and port, a whole-second signing moment from an injectable TimeProvider and an expiry that is exactly the window asked for.</Description>
+    <PackageTags>s3;sigv4;presigned-url;r2;tigris;minio;upload</PackageTags>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="README.md" Pack="true" PackagePath="\" />
+  </ItemGroup>
+
+</Project>

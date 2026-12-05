@@ -21,7 +21,7 @@ small interfaces the host implements.
 | NuGet [`AgentKit.Export`](src/AgentKit.Export/README.md) | "Export everything" for a Postgres service: an allowlist per table checked against the live schema (nothing added later leaks or goes missing by default), one JSON document streamed from one snapshot, and reading it back through Postgres's own JSON conversion | **built** |
 | NuGet [`AgentKit.Fal`](src/AgentKit.Fal/README.md) | fal.ai's queue API (submit, status, result, cancel) as outcomes: a submit whose fate is unknown is never paid twice, the key only reaches fal or a loopback mock, and only fal's error type is kept, never its text | **built** |
 | NuGet `AgentKit.Postgres` | Append-only guard, worker-cursor leases, a run-once migrator | planned |
-| NuGet `AgentKit.Storage` | S3 SigV4 query presigner that signs Content-Length | planned |
+| NuGet [`AgentKit.Storage`](src/AgentKit.Storage/README.md) | S3 SigV4 query presigner that signs Content-Length: presigned PUT bound to a size and a type, GET with signed response overrides, path-style or virtual-hosted, an exact window from a TimeProvider | **built** |
 | npm `@agentkit/tooling` | Railway CLI wrapper, a ship-gate core, bundle budgets, a theme contrast check | planned |
 | npm `@agentkit/tokens` | Design tokens, focus rings, reduced motion | planned |
 
@@ -85,8 +85,8 @@ dotnet test --project tests/AgentKit.McpOAuth.Tests
 dotnet test --project tests/AgentKit.ProviderSignIn.Tests
 ```
 
-Secrets, Push, Fetch, Social, Channels and Fal need no database: `dotnet test --project tests/AgentKit.Secrets.Tests` (and
-`.Push.`, `.Fetch.`, `.Social.`, `.Channels.`, `.Fal.`). Social's tests fake the four networks behind the package's HttpClients; nothing
+Secrets, Push, Fetch, Social, Channels, Fal and Storage need no database: `dotnet test --project tests/AgentKit.Secrets.Tests` (and
+`.Push.`, `.Fetch.`, `.Social.`, `.Channels.`, `.Fal.`, `.Storage.`). Social's tests fake the four networks behind the package's HttpClients; nothing
 leaves the process.
 
 The tests are blackbox: a minimal host uses the package exactly as a product would, and every assertion goes through

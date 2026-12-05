@@ -2,6 +2,22 @@
 
 Per package, newest first. Versions are `0.1.<CI run number>`; an entry names the first version that carries it.
 
+## AgentKit.Storage
+
+### Unreleased
+
+- **First release.** `S3Presigner` over `S3BucketOptions` (endpoint, bucket, region, key pair, path-style or
+  virtual-hosted; `FromVariables` reads the `AWS_*` set a Railway bucket gives, or the host's own names):
+  `PresignPut` signs `Content-Length` and `Content-Type` (and, optionally, `x-amz-checksum-sha256`), so the bucket
+  takes exactly that size and type or refuses it; `PresignGet` signs `response-content-disposition` and
+  `response-content-type`; `Presign` signs any other method. Every URL is signed at the whole second an injectable
+  `TimeProvider` reads and `ExpiresAt` is its real end; a window is whole seconds, 1 s to 7 days. The endpoint's scheme
+  and port are the URL's. Inputs that can't sign a working URL are refused up front, and the secret and signatures are
+  never printed. `SigV4QueryPresigner` is the clock-free primitive underneath, lifted from Echo of Dreams with Relay's
+  and Agent Blog's virtual-hosted helpers; signed header values are canonicalised as SigV4 says (runs of spaces as
+  one). Pinned by AWS's published presigned-URL example and Echo of Dreams' upload PUT. The README lists where the
+  copies differed and what each consumer changes to move over.
+
 ## AgentKit.Fal
 
 ### Unreleased

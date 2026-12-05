@@ -50,6 +50,7 @@ jobs:
       - run: dotnet test --project tests/AgentKit.Channels.Tests -c Release --no-build
       - run: dotnet test --project tests/AgentKit.Mail.Tests -c Release --no-build
       - run: dotnet test --project tests/AgentKit.Fal.Tests -c Release --no-build
+      - run: dotnet test --project tests/AgentKit.Storage.Tests -c Release --no-build
       # Packing on every run surfaces packaging errors before any publish key exists.
       - run: dotnet pack AgentKit.slnx -c Release --no-build -o artifacts
       - uses: actions/upload-artifact@v4
