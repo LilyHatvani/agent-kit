@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>AgentKit.Postgres</RootNamespace>
+    <IsPackable>true</IsPackable>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <PackageId>AgentKit.Postgres</PackageId>
+    <Description>PostgreSQL building blocks for a service: an append-only guard (a trigger refusing UPDATE, DELETE and TRUNCATE, with named foreign-key columns that may only be cleared once the row they point at is gone), worker-cursor leases (one process runs a scheduled job's tick at a time, by database time, an abandoned lease taken over once it runs out, a "new since" window held behind open transactions), and a run-once migrator (each script once, in its own transaction, under an advisory lock, lock waits bounded and retried).</Description>
+    <PackageTags>postgres;postgresql;migrations;append-only;lease;worker;advisory-lock</PackageTags>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Npgsql" Version="10.0.3" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Schema\agentkit-postgres.sql" LogicalName="AgentKit.Postgres.Schema.agentkit-postgres.sql" />
+    <InternalsVisibleTo Include="AgentKit.Postgres.Tests" />
+    <None Include="README.md" Pack="true" PackagePath="\" />
+  </ItemGroup>
+
+</Project>
