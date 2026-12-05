@@ -42,7 +42,7 @@ export interface Step {
   cwd?: string;
   env?: Record<string, string>;
   shell?: boolean;
-  run?: () => unknown | Promise<unknown>;
+  run?: (context: { cwd: string; sha: string }) => unknown | Promise<unknown>;
   retry?: boolean;
   exitCodes?: Record<number, string>;
 }
@@ -62,6 +62,8 @@ export declare function runGate(options: {
   fingerprint: string;
   key?: unknown;
   steps: Step[];
+  /** Required with receiptDir: the gate prepares it at the sha under the lock and runs the steps there. */
+  worktree?: { repo: string; path: string; git: Git; clean?: string[]; marker?: string };
   receiptDir?: string;
   lockPath?: string;
   regate?: boolean;

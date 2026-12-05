@@ -42,8 +42,12 @@ test('the defaults hold every contrast pair in both themes', () => {
   assert.equal(results.length, contrastPairs.length * 2);
 });
 
-test('every token block has zero specificity, so a product palette wins whatever the import order', () => {
-  const selectors = [...tokensCss.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{/g)].map((m) => m[1].trim());
+test('every default sits in the agentkit-tokens cascade layer, at zero specificity inside it', () => {
+  const css = tokensCss.replace(/\/\*[\s\S]*?\*\//g, '').trim();
+  assert.ok(css.startsWith('@layer agentkit-tokens {') && css.endsWith('}'), 'one layer block holds the whole file');
+  const inside = css.slice('@layer agentkit-tokens {'.length, -1);
+  assert.ok(!/@layer|@media/.test(inside));
+  const selectors = [...inside.matchAll(/([^{}]+)\{/g)].map((m) => m[1].trim());
   assert.deepEqual(selectors, [':where(:root)', ":where(:root[data-theme='dark'])"]);
 });
 

@@ -79,7 +79,10 @@ const fresh = (receipt, now, maxAgeMs) => {
   return age >= 0 && age <= maxAgeMs;
 };
 
-/** Receipts past their age (or unreadable) are dropped when one is written. */
+/** A receipt's file name: a full sha and `.json`. Nothing else in the folder is ever read or removed. */
+const RECEIPT_NAME = /^[0-9a-f]{40}(?:[0-9a-f]{24})?\.json$/;
+
+/** Receipts past their age (or unreadable) are dropped when one is written; any other file in the folder is left alone. */
 function prune(dir, now, maxAgeMs) {
   let names = [];
   try {
@@ -87,7 +90,7 @@ function prune(dir, now, maxAgeMs) {
   } catch {
     return;
   }
-  for (const name of names.filter((n) => n.endsWith('.json'))) {
+  for (const name of names.filter((n) => RECEIPT_NAME.test(n))) {
     let receipt = null;
     try {
       receipt = JSON.parse(readFileSync(join(dir, name), 'utf8'));
@@ -153,26 +156,70 @@ function pidAlive(pid) {
   }
 }
 
+const readHolder = (path) => {
+  try {
+    return readFileSync(path, 'utf8').trim();
+  } catch (e) {
+    if (e.code === 'ENOENT') return null;
+    throw e;
+  }
+};
+
+/** Create `path` holding `content`, only if it doesn't exist (atomic); false when it does. */
+function createExclusive(path, content) {
+  try {
+    writeFileSync(path, content, { flag: 'wx' });
+    return true;
+  } catch (e) {
+    if (e.code === 'EEXIST') return false;
+    throw e;
+  }
+}
+
 /**
  * One gate at a time per worktree: a second run's reset and clean would delete files under the first run's test
- * host, which then dies without reporting a failure (Relay, 2026-11-12). The lock file holds the pid; a lock whose
- * pid is gone is stale and taken over. Returns the release function.
+ * host, which then dies without reporting a failure (Relay, 2026-11-12). The lock file holds the pid. Returns the
+ * release function, which removes the lock only while it still holds this pid.
+ *
+ * Taking over a lock whose pid is gone goes through a guard file named after the stale content (`<lock>.takeover-<hash>`,
+ * created exclusively): only one taker per stale holder gets in, it checks the lock still holds that same stale pid,
+ * removes it and creates its own exclusively, so two takers never both own the lock. A guard whose own taker died
+ * mid-takeover is not guessed at: the error names both files to remove.
  * @param {string} path
  * @param {{ pid?: number, isAlive?: (pid: number) => boolean }} [options]
  * @returns {() => void}
  */
 export function takeLock(path, { pid = process.pid, isAlive = pidAlive } = {}) {
   mkdirSync(dirname(path), { recursive: true });
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      writeFileSync(path, String(pid), { flag: 'wx' });
-      return () => rmSync(path, { force: true });
-    } catch (e) {
-      if (e.code !== 'EEXIST') throw e;
-      const holder = Number(readFileSync(path, 'utf8').trim());
-      if (Number.isInteger(holder) && holder > 0 && isAlive(holder)) throw new GateBusyError(path, holder);
-      rmSync(path, { force: true });
+  const mine = String(pid);
+  const release = () => {
+    if (readHolder(path) === mine) rmSync(path, { force: true });
+  };
+  const alive = (text) => {
+    const n = Number(text);
+    return Number.isInteger(n) && n > 0 && isAlive(n);
+  };
+  for (let attempt = 0; attempt < 5; attempt++) {
+    if (createExclusive(path, mine)) return release;
+    const holder = readHolder(path);
+    if (holder === null) continue; // released meanwhile: try again
+    if (alive(holder)) throw new GateBusyError(path, Number(holder));
+    const guard = `${path}.takeover-${createHash('sha256').update(holder).digest('hex').slice(0, 16)}`;
+    if (!createExclusive(guard, mine)) {
+      const taker = readHolder(guard);
+      if (taker === null) continue;
+      if (alive(taker)) throw new GateBusyError(path, Number(taker));
+      throw new Error(`ship-gate: a takeover of the stale lock ${path} was interrupted (pid ${taker} is gone). Remove ${path} and ${guard} by hand once no gate runs.`);
     }
+    try {
+      // Inside the guard: only a taker of this same stale holder could remove the lock, and none other is in here.
+      if (readHolder(path) === holder) rmSync(path, { force: true });
+      if (createExclusive(path, mine)) return release;
+    } finally {
+      rmSync(guard, { force: true });
+    }
+    const now = readHolder(path);
+    if (now !== null && alive(now)) throw new GateBusyError(path, Number(now));
   }
   throw new Error(`ship-gate: could not take ${path}`);
 }
@@ -218,11 +265,12 @@ export function prepareWorktree({ repo, worktree, sha, git, marker = 'agentkit-s
  * @typedef {{
  *   name: string,
  *   cmd?: string, args?: string[], cwd?: string, env?: Record<string, string>, shell?: boolean,
- *   run?: () => unknown | Promise<unknown>,
+ *   run?: (context: { cwd: string, sha: string }) => unknown | Promise<unknown>,
  *   retry?: boolean,
  *   exitCodes?: Record<number, string>
  * }} Step
- * A step is a command (`cmd`, `args`) or a function (`run`; it fails by throwing or returning false). `retry` runs a
+ * A step is a command (`cmd`, `args`) or a function (`run`; it fails by throwing or returning false, and is handed the
+ * `cwd` it would have run in and the sha). `cwd` is resolved against the gate's worktree. `retry` runs a
  * failed step once more and reports a pass there as a flake (EoD: test steps only, never builds or ratchets).
  */
 
@@ -248,10 +296,10 @@ export function defaultRun(step) {
     : spawnSync(step.cmd, step.args ?? [], options);
 }
 
-async function attempt(step, run) {
+async function attempt(step, run, sha) {
   if (step.run) {
     try {
-      const result = await step.run();
+      const result = await step.run({ cwd: step.cwd ?? process.cwd(), sha });
       return result === false ? { ok: false, why: 'returned false' } : { ok: true };
     } catch (e) {
       return { ok: false, why: e instanceof Error ? e.message : String(e) };
@@ -262,47 +310,58 @@ async function attempt(step, run) {
 }
 
 /**
- * Gate `sha`: reuse a fresh receipt for exactly this sha, base, fingerprint and key unless `regate`; otherwise take
- * the lock, clear the sha's receipt, run the steps in order, stop at the first that fails, and write a receipt only
- * when every step passed. Resolves the outcome; it never exits the process and never pushes.
+ * Gate `sha`, in this order, nothing reset before the lock is held:
+ * 1. take the lock (default `<worktree>.lock`);
+ * 2. reuse a fresh receipt for exactly this sha, base, fingerprint and key unless `regate` (nothing is reset then);
+ * 3. prepare the worktree at `sha` (`prepareWorktree`), clear the sha's receipt;
+ * 4. run the steps in order there, stop at the first that fails, and write a receipt only when every step passed.
+ * A receipt says "this sha passed", so it is written only for a gate run in a worktree prepared at that sha: a
+ * `receiptDir` without a `worktree` is refused. Resolves the outcome; it never exits the process and never pushes.
  * @param {{
  *   sha: string, base?: string | null, fingerprint: string, key?: unknown, steps: Step[],
+ *   worktree?: { repo: string, path: string, git: (args: string[], options?: { cwd?: string }) => string, clean?: string[], marker?: string },
  *   receiptDir?: string, lockPath?: string, regate?: boolean,
  *   run?: (step: Step) => { status: number | null, signal?: string | null, error?: Error } | Promise<{ status: number | null, signal?: string | null, error?: Error }>,
  *   log?: (line: string) => void, now?: () => number, maxAgeMs?: number
  * }} options
  * @returns {Promise<{ ok: boolean, reused: boolean, sha: string, failed?: { name: string, why: string }, steps: Array<{ name: string, ok: boolean, ms: number, flake?: boolean, why?: string }>, receipt?: Receipt }>}
  */
-export async function runGate({ sha, base = null, fingerprint: fp, key = null, steps, receiptDir, lockPath, regate = false, run = defaultRun, log = console.log, now = Date.now, maxAgeMs = RECEIPT_MAX_AGE_MS }) {
+export async function runGate({ sha, base = null, fingerprint: fp, key = null, steps, worktree, receiptDir, lockPath, regate = false, run = defaultRun, log = console.log, now = Date.now, maxAgeMs = RECEIPT_MAX_AGE_MS }) {
   if (!FULL_SHA.test(sha ?? '')) throw new Error(`ship-gate: gate a full commit sha (pinSha), not "${sha}"`);
   if (!fp) throw new Error('ship-gate: a fingerprint of the gate definition is required');
+  if (receiptDir && !worktree) {
+    throw new Error('ship-gate: a receipt says this sha passed, so it is written only for a gate run in a worktree prepared at that sha: pass worktree, or drop receiptDir');
+  }
   const names = new Set();
   for (const s of steps) {
     if (!s.name || names.has(s.name)) throw new Error(`ship-gate: every step needs a unique name ("${s.name}")`);
     if (!s.cmd === !s.run) throw new Error(`ship-gate: step "${s.name}" needs exactly one of cmd or run`);
     names.add(s.name);
   }
+  const where = worktree ? resolve(worktree.path) : null;
+  const placed = steps.map((s) => (where ? { ...s, cwd: s.cwd ? resolve(where, s.cwd) : where } : s));
+  const lock = lockPath ?? (where ? `${where}.lock` : null);
 
-  if (receiptDir && !regate) {
-    const receipt = reusableReceipt(receiptDir, { sha, base, fingerprint: fp, key, now: now(), maxAgeMs });
-    if (receipt) {
-      log(`Receipt: ${sha.slice(0, 10)} passed this gate at ${receipt.gatedAt}; not gating it again.`);
-      return { ok: true, reused: true, sha, steps: [], receipt };
-    }
-  }
-
-  const release = lockPath ? takeLock(lockPath) : () => {};
+  const release = lock ? takeLock(lock) : () => {};
   try {
+    if (receiptDir && !regate) {
+      const receipt = reusableReceipt(receiptDir, { sha, base, fingerprint: fp, key, now: now(), maxAgeMs });
+      if (receipt) {
+        log(`Receipt: ${sha.slice(0, 10)} passed this gate at ${receipt.gatedAt}; not gating it again.`);
+        return { ok: true, reused: true, sha, steps: [], receipt };
+      }
+    }
+    if (worktree) prepareWorktree({ repo: worktree.repo, worktree: where, sha, git: worktree.git, clean: worktree.clean, marker: worktree.marker });
     if (receiptDir) clearReceipt(receiptDir, sha);
     const done = [];
-    for (const step of steps) {
+    for (const step of placed) {
       log(`\n== ${step.name}`);
       const started = now();
-      let outcome = await attempt(step, run);
+      let outcome = await attempt(step, run, sha);
       let flake = false;
       if (!outcome.ok && step.retry) {
         log(`== ${step.name}: ${outcome.why}; running it once more`);
-        const second = await attempt(step, run);
+        const second = await attempt(step, run, sha);
         if (second.ok) {
           flake = true;
           log(`== ${step.name}: passed on the second run (a flake: ${outcome.why} the first time)`);

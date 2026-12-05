@@ -63,12 +63,37 @@ export function redact(text, secrets) {
   return out;
 }
 
-/** An argument list as a message may show it: a `KEY=value` argument (`variables --set`, also `--set=KEY=value`) keeps only its key. */
+/**
+ * Where a variable's value sits in one argument: `[kept, value]`, or null for an argument that carries none.
+ * - the argument after `--set`: everything after its first `=` (`my-key=v`, `KEY.X=v`, `K=a=b`);
+ * - `--set=KEY=value` or any `--flag=KEY=value`: everything after the key's `=`;
+ * - a bare `KEY=value` (a key without spaces, not a flag): everything after the first `=`.
+ * `--service=api` carries none.
+ */
+function splitValue(arg, previous) {
+  if (previous === '--set') {
+    const i = arg.indexOf('=');
+    return i >= 0 ? [arg.slice(0, i + 1), arg.slice(i + 1)] : null;
+  }
+  const flagged = arg.match(/^(--?[\w-]+=[^=]*=)([\s\S]*)$/);
+  if (flagged) return [flagged[1], flagged[2]];
+  const bare = arg.match(/^([^-=\s][^=\s]*=)([\s\S]*)$/);
+  return bare ? [bare[1], bare[2]] : null;
+}
+
+/** An argument list as a message may show it: every variable's value replaced by `[redacted]`, its key kept. */
 export function redactArgs(args) {
-  // `KEY=value`, and `--set=KEY=value` / `--flag=KEY=value`: everything after the variable's `=` goes.
-  return args.map((a) => {
-    const m = a.match(/^((?:--?[\w-]+=)?[A-Za-z_][A-Za-z0-9_]*)=/);
-    return m ? `${m[1]}=[redacted]` : a;
+  return args.map((a, i) => {
+    const split = splitValue(a, args[i - 1]);
+    return split ? `${split[0]}[redacted]` : a;
+  });
+}
+
+/** The variable values an argument list carries (what `redactArgs` hides), to redact them anywhere else too. */
+export function argSecrets(args) {
+  return args.flatMap((a, i) => {
+    const split = splitValue(a, args[i - 1]);
+    return split && split[1] ? [split[1]] : [];
   });
 }
 
@@ -120,7 +145,8 @@ export function createRailway({ binary, project, environment, timeoutMs = 60_000
     } catch (error) {
       const firstLine = String(error?.stderr ?? '').split('\n').map((l) => l.trim()).find(Boolean);
       const why = error?.killed ? `timed out after ${timeoutMs} ms` : firstLine ?? (error?.code !== undefined ? `exit ${error.code}` : 'failed');
-      throw new RailwayError(redact(`${shown} failed: ${why}`, known()), { code: error?.code });
+      // The CLI may echo an argument back ("unexpected argument 'KEY=value'"): its values are redacted like the tokens.
+      throw new RailwayError(redact(`${shown} failed: ${why}`, [...known(), ...argSecrets(full)]), { code: error?.code });
     }
     try {
       return JSON.parse(stdout);
@@ -149,12 +175,16 @@ export function createRailway({ binary, project, environment, timeoutMs = 60_000
 
 /**
  * Run the CLI with the terminal attached and `process.env._` pointing at the real binary (what `railway/iac` reads).
- * Returns the exit status. The bin `agentkit-railway` is this.
+ * Returns the exit status. A spawn failure is thrown as a RailwayError carrying only its message, with the arguments'
+ * values and the tokens redacted: Node's own error carries `spawnargs`. The bin `agentkit-railway` is this.
  * @param {string[]} args
  * @param {{ binary?: string, spawn?: typeof spawnSync, env?: Record<string, string | undefined> }} [options]
  */
 export function passthrough(args, { binary = resolveRailwayBinary(), spawn = spawnSync, env = process.env } = {}) {
   const result = spawn(binary, args, { stdio: 'inherit', env: { ...env, _: binary } });
-  if (result.error) throw result.error;
+  if (result.error) {
+    const why = redact(`railway could not be started: ${result.error.message}`, [...secretsFromEnv(env), ...argSecrets(args)]);
+    throw new RailwayError(why, { code: result.error.code });
+  }
   return result.status ?? 1;
 }

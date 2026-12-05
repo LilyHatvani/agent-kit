@@ -10,6 +10,7 @@ export declare function railwayArgs(args: string[], scope?: RailwayScope): strin
 export declare function secretsFromEnv(env?: Record<string, string | undefined>): string[];
 export declare function redact(text: string, secrets: Array<string | undefined | null>): string;
 export declare function redactArgs(args: string[]): string[];
+export declare function argSecrets(args: string[]): string[];
 export declare class RailwayError extends Error {
   code?: string | number;
   constructor(message: string, options?: { code?: string | number });

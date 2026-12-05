@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { createRailway, passthrough, railwayArgs, redact, redactArgs, RailwayError, resolveRailwayBinary } from '../src/railway.js';
+import { fileURLToPath } from 'node:url';
+import { argSecrets, createRailway, passthrough, railwayArgs, redact, redactArgs, RailwayError, resolveRailwayBinary } from '../src/railway.js';
+
+const BIN = fileURLToPath(new URL('../bin/agentkit-railway.js', import.meta.url));
 
 const TOKEN = 'rw_live_0123456789abcdef';
 const SECRET_VALUE = 'postgres://user:hunter2-very-secret@db:5432/app';
@@ -25,6 +29,9 @@ test('redaction replaces every secret, longest first, and keeps only a key from 
   assert.equal(redact('abc', ['abc'.slice(0, 2)]), 'abc', 'a secret under 4 characters is ignored');
   assert.deepEqual(redactArgs(['variables', '--set', `DATABASE_URL=${SECRET_VALUE}`, '-s', 'api']), ['variables', '--set', 'DATABASE_URL=[redacted]', '-s', 'api']);
   assert.deepEqual(redactArgs([`--set=DATABASE_URL=${SECRET_VALUE}`, '--service=api']), ['--set=DATABASE_URL=[redacted]', '--service=api']);
+  // Any key a --set value can carry: everything before its first '=' is the key.
+  assert.deepEqual(redactArgs(['--set', 'my-key=v1secret', '--set', 'KEY.X=v2secret', '--set', 'K=a=b', 'plain', '-s', 'api']), ['--set', 'my-key=[redacted]', '--set', 'KEY.X=[redacted]', '--set', 'K=[redacted]', 'plain', '-s', 'api']);
+  assert.deepEqual(argSecrets(['--set', 'my-key=v1secret', '--set=A=v2secret', 'B=v3secret', '--service=api']), ['v1secret', 'v2secret', 'v3secret']);
 });
 
 /** A fake CLI: records each call and answers from `answer(args)`. */
@@ -55,6 +62,18 @@ test('a failed call names the command and stderr, with the token and KEY=value r
     assert.ok(error instanceof RailwayError);
     assert.equal(error.message, 'railway variables --set DATABASE_URL=[redacted] --json failed: Unauthorized: token [redacted] rejected');
     assert.ok(!error.message.includes(SECRET_VALUE) && !error.message.includes(TOKEN));
+    return true;
+  });
+});
+
+test('a value the CLI echoes back in stderr is redacted too', async () => {
+  const { exec } = fakeExec(() => {
+    throw Object.assign(new Error('failed'), { code: 2, stderr: "error: unexpected argument 'my-key=s3cretvalue' found" });
+  });
+  const railway = createRailway({ binary: 'railway', exec, env: {} });
+  await assert.rejects(railway.json(['variables', '--set', 'my-key=s3cretvalue']), (error) => {
+    assert.ok(!error.message.includes('s3cretvalue'), error.message);
+    assert.ok(error.message.endsWith("unexpected argument 'my-key=[redacted]' found"), error.message);
     return true;
   });
 });
@@ -95,4 +114,24 @@ test('passthrough runs the binary with the terminal attached and env._ set to it
   assert.equal(seen.options.stdio, 'inherit');
   assert.equal(seen.options.env._, '/bin/railway');
   assert.equal(seen.options.env.PATH, '/bin');
+});
+
+test('a spawn failure carries only its redacted message, never the arguments', () => {
+  const spawn = (binary, args) => ({ status: null, error: Object.assign(new Error(`spawnSync ${binary} ENOENT`), { code: 'ENOENT', spawnargs: args }) });
+  assert.throws(
+    () => passthrough(['variables', '--set', 'K=supersecret'], { binary: 'railway', spawn, env: {} }),
+    (error) => error instanceof RailwayError && error.message === 'railway could not be started: spawnSync railway ENOENT' && !('spawnargs' in error),
+  );
+});
+
+test('the bin, when the CLI cannot be found or started, prints one line without the values it was given', () => {
+  const result = spawnSync(process.execPath, [BIN, 'variables', '--set', 'K=supersecret', '--set=L=othersecret'], {
+    encoding: 'utf8',
+    env: { ...process.env, PATH: '', Path: '', RAILWAY_TOKEN: TOKEN },
+  });
+  assert.equal(result.status, 1);
+  const output = result.stdout + result.stderr;
+  assert.ok(output.trim().length > 0, 'it says why');
+  for (const secret of ['supersecret', 'othersecret', TOKEN]) assert.ok(!output.includes(secret), `${secret} leaked: ${output}`);
+  assert.ok(!output.includes('spawnargs'), output);
 });

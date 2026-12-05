@@ -25,12 +25,16 @@ const names = await railway.variableNames({ service: 'api' });                //
 - `resolveRailwayBinary()`: `railway` off Windows; on Windows the real `railway.exe` under the global npm root, because
   the npm shim can't be exec'd.
 - `railwayArgs(args, { project, environment, service })` appends `--json`, `-p`, `-e`, `-s`, never twice.
-- `json()` runs with a 60 s timeout. A failure is a `RailwayError` with the command line, `KEY=value` arguments cut to
-  their key, and the first line of stderr with `RAILWAY_TOKEN` / `RAILWAY_API_TOKEN` (and any `secrets` you pass)
-  redacted. The CLI's stdout never reaches an error: an answer that isn't JSON is reported by its size only.
-- `redact(text, secrets)` and `redactArgs(args)` for the host's own messages.
+- `json()` runs with a 60 s timeout. A failure is a `RailwayError` with the command line and the first line of stderr.
+  Every variable value the arguments carry is redacted in both (the value after `--set`, whatever its key looks like:
+  `my-key=v`, `KEY.X=v`; `--set=KEY=v`; a bare `KEY=v`), and so are `RAILWAY_TOKEN`, `RAILWAY_API_TOKEN` and any
+  `secrets` you pass; the CLI echoing an argument back can't leak it. The CLI's stdout never reaches an error: an answer
+  that isn't JSON is reported by its size only. Values under 4 characters are not redacted.
+- `redact(text, secrets)`, `redactArgs(args)` and `argSecrets(args)` (the values `redactArgs` hides) for the host's own
+  messages.
 - **Bin** `agentkit-railway <args…>`: the CLI with the terminal attached and `process.env._` set to the real binary,
-  which `railway/iac` reads to check the version (`agentkit-railway config plan`).
+  which `railway/iac` reads to check the version (`agentkit-railway config plan`). When the CLI can't be found or
+  started it prints one redacted line and exits 1, never Node's error object (which carries the arguments).
 
 ## Ship gate: `@dream-agent-kit/tooling/ship-gate`
 
@@ -38,40 +42,48 @@ Prove the exact commit you push, once. The core pins a sha, prepares a worktree 
 runs the host's named steps in order and records a receipt. Selecting steps and pushing stay in the host.
 
 ```js
-import { gitRunner, pinSha, prepareWorktree, runGate, fingerprintFiles, DOTNET_TEST_EXIT_CODES } from '@dream-agent-kit/tooling/ship-gate';
+import { gitRunner, pinSha, runGate, fingerprintFiles, DOTNET_TEST_EXIT_CODES } from '@dream-agent-kit/tooling/ship-gate';
 
 const git = gitRunner(repo);
 const sha = pinSha({ rev: 'develop', git });
-prepareWorktree({ repo, worktree, sha, git });                      // created and marked once; reset and cleaned after
 const result = await runGate({
   sha,
   base: pinSha({ rev: 'origin/develop', git }),
   fingerprint: fingerprintFiles([import.meta.filename]),            // the gate's own definition
+  worktree: { repo, path: join(repo, '..', '_wt', 'ship'), git },     // locked, then prepared at sha; steps run there
   receiptDir: join(repo, '.git', 'ship-receipts'),
-  lockPath: `${worktree}.lock`,
   steps: [
-    { name: 'build', cmd: 'dotnet', args: ['build', '-c', 'Release'], cwd: worktree },
-    { name: 'tests', cmd: 'dotnet', args: ['test', '--project', 'tests/X'], cwd: worktree, retry: true, exitCodes: DOTNET_TEST_EXIT_CODES },
-    { name: 'schema check', run: async () => checkSchema() },
+    { name: 'build', cmd: 'dotnet', args: ['build', '-c', 'Release'] },
+    { name: 'tests', cmd: 'dotnet', args: ['test', '--project', 'tests/X'], retry: true, exitCodes: DOTNET_TEST_EXIT_CODES },
+    { name: 'schema check', run: async ({ cwd }) => checkSchema(cwd) },
   ],
 });
 if (result.ok) git(['push', '--atomic', 'origin', `${sha}:refs/heads/develop`]);
 ```
 
+- **Order.** `runGate` takes the lock first (default `<worktree>.lock`), then reuses a receipt or prepares the worktree,
+  then runs the steps. Nothing is reset or cleaned before the lock is held, and a reuse resets nothing.
 - **Pin.** `pinSha` reads a revision once; commits landing meanwhile are not this gate's.
-- **Worktree.** `prepareWorktree` checks out the sha detached and LF (as Linux CI sees it), refuses the main tree or a
-  folder inside it, and only resets a worktree that carries its marker in its own git dir. `clean` defaults to `-fd`,
-  which keeps ignored files (warm installs).
-- **Steps.** A step is a command (`cmd`, `args`, `cwd`, `env`) or a function (`run`, failing by throwing or returning
-  false). They run in order and the first failure stops the gate with its reason (`exit 8 (no tests ran)`). `retry: true`
-  runs a failed step once more and reports a pass there as a flake: use it for test steps, never for builds.
+- **Worktree.** `prepareWorktree` (called by `runGate`, or on its own) checks out the sha detached and LF (as Linux CI sees
+  it), refuses the main tree or a folder inside it, and only resets a worktree that carries its marker in its own git
+  dir. `clean` defaults to `-fd`, which keeps ignored files (warm installs).
+- **Steps.** A step is a command (`cmd`, `args`, `cwd`, `env`) or a function (`run({ cwd, sha })`, failing by throwing or
+  returning false). `cwd` defaults to, and resolves against, the worktree. They run in order and the first failure
+  stops the gate with its reason (`exit 8 (no tests ran)`). `retry: true` runs a failed step once more and reports a
+  pass there as a flake: use it for test steps, never for builds.
 - **Receipt.** A green gate writes `<receiptDir>/<sha>.json` (sha, base, fingerprint, the host's `key`, each step and its
-  time). A later run with the same sha, base, fingerprint and key within 24 hours reuses it instead of gating again;
-  `regate: true` forces a gate. A gate clears its own sha's receipt before it starts, so a red never leaves an old green.
-  Other shas' receipts stay; those past their day are pruned.
-- **Lock.** One gate per worktree: the lock holds the pid, and a lock whose pid is gone is taken over.
+  time), and only for a gate that ran in a worktree prepared at that sha: `receiptDir` without `worktree` is refused. A
+  later run with the same sha, base, fingerprint and key within 24 hours reuses it instead of gating again; `regate:
+  true` forces a gate. A gate clears its own sha's receipt before it starts, so a red never leaves an old green.
+  Other shas' receipts stay; those past their day are pruned. Only files named `<full sha>.json` are ever read or
+  removed, so the folder can be shared.
+- **Lock.** One gate per worktree. The lock holds the pid. A lock whose pid is gone is taken over through a guard file,
+  so two takers never both own it; `release` removes the lock only while it holds its own pid. A takeover that was
+  itself interrupted is reported with both file names, not guessed at.
 - **Bin** `agentkit-ship-gate <gate.config.mjs> [--rev=<rev>] [--regate]` runs a config whose default export is
-  `{ steps, base?, receiptDir?, lockPath?, fingerprintFiles?, worktree?: { path, clean?, marker? } }`. It pushes nothing.
+  `{ steps, base?, receiptDir?, lockPath?, fingerprintFiles?, worktree?: { path, clean?, marker? } }`. Without a
+  `worktree` it runs the steps in the current checkout, and only when that checkout is clean and at the pinned sha; it
+  writes no receipt then. It pushes nothing.
 
 ## Bundle budgets: `@dream-agent-kit/tooling/bundle-budget`
 
@@ -145,7 +157,8 @@ export default {
 **Relay**
 - `scripts/railway-cli.mjs` → the `agentkit-railway` bin: `"railway": "agentkit-railway"` in the root `package.json`.
 - `scripts/ship.mjs` keeps its step list and its atomic push of the branch plus `refs/ship-gated/develop`; it builds them
-  on `pinSha`, `prepareWorktree({ clean: ['-fdx', '-e', 'node_modules/'] })` and `runGate({ lockPath })`, with
+  on `pinSha` and `runGate({ worktree: { repo, path, git, clean: ['-fdx', '-e', 'node_modules/'] } })` (its lock, then its
+  worktree, as Relay's order was), with
   `DOTNET_TEST_EXIT_CODES` on the test step. It gains a receipt: `--dry`, then a push of the same sha, gates once.
 - `pwa/bundle-budget.json`: `mockChunkGzipBytes` becomes `"chunkLimits": [{ "prefix": "mock-", "gzipBytes": 32768 }]`,
   `fontExtensions` becomes `"fonts": { "extensions": [".woff2"] }`, and add `"exclude": ["sw.js"]`. The script becomes

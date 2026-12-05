@@ -26,8 +26,10 @@ import '@dream-agent-kit/tokens/motion.css'; // last
   `--focus-ring-width`, `--focus-ring-offset`, `--duration-fast`, `-default`, `-slow` and `--easing-out`.
   `TOKEN_NAMES` and `COLOR_ROLES` export the list.
 - **Themes.** Light on `:root`, dark on `:root[data-theme='dark']`, which the product sets before first paint. Both
-  blocks are `:where(...)`, specificity zero, so a product's `:root` rule wins whatever the import order. A product that
-  overrides the palette overrides both themes.
+  blocks sit in the cascade layer `agentkit-tokens` (and are `:where(...)` inside it). A product's palette wins when it
+  is unlayered, whatever the import order, or in a layer declared after `agentkit-tokens`: import `tokens.css` first,
+  or state the order up front with `@layer agentkit-tokens, <yours>;`. A product that overrides the palette overrides
+  both themes.
 - **Contrast.** `contrastPairs` is what every theme of these roles promises: text 4.5 : 1 on every read ground, the
   focus ring and a strong edge 3 : 1 on every ground they touch. The defaults pass (this package's tests run
   @dream-agent-kit/tooling's check), and a product runs the same pairs over its own palette:

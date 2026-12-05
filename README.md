@@ -103,9 +103,11 @@ later); `npm ci && npm test --workspaces` runs their tests.
 - **Publishing.** A push to `develop` publishes to nuget.org through Trusted Publishing: no API key is stored; nuget.org
   trusts this repository's `ci.yml` through GitHub's OIDC token. It runs when the repository variable `NUGET_USER`
   (the nuget.org profile name) is set; otherwise the publish job is skipped and the packages stay attached to the run.
-- **npm.** The same push publishes `@dream-agent-kit/*` to npm through npm's Trusted Publishing (OIDC, no stored token,
-  provenance attested), when the repository variable `NPM_PUBLISH` is set; a version already on npm is skipped. The
-  owner's steps, once:
+- **npm.** The same push publishes `@dream-agent-kit/*` to npm through npm's Trusted Publishing (OIDC, no stored token),
+  when the repository variable `NPM_PUBLISH` is set; a version already on npm is skipped. Each publish carries a
+  provenance attestation, which npm gives packages published from a public repository such as this one. The packages
+  live in the npm organization `dream-agent-kit` (created by the owner); a scope has to belong to whoever publishes
+  into it. The owner's steps, once:
   1. Publish each package once by hand, because npm keeps the trusted-publisher setting on an existing package: download
      the `npm-packages` artifact of a green run, `npm login`, then `npm publish <tgz> --access public` for each.
   2. On npmjs.com, each package's Settings → Trusted Publisher → GitHub Actions: `LilyHatvani` / `agent-kit` / `ci.yml`.

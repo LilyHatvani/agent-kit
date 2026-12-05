@@ -11,11 +11,15 @@ Per package, newest first. Versions are `0.1.<CI run number>`; an entry names th
   Trusted Publishing). Lifted from Relay's `scripts/` and `pwa/scripts/` and their Echo of Dreams originals; the README
   lists where they differed and what each host changes to move over.
   - `railway`: `resolveRailwayBinary` (the real `railway.exe` on Windows), `railwayArgs`, and `createRailway`'s
-    `json`, `variables` (only the keys asked for) and `variableNames`. A failure names the command with `KEY=value`
-    cut to its key and stderr with the Railway tokens redacted; stdout never reaches an error. Bin `agentkit-railway`.
+    `json`, `variables` (only the keys asked for) and `variableNames`. A failure names the command and stderr with every
+    variable value the arguments carry and the Railway tokens redacted; stdout never reaches an error. Bin
+    `agentkit-railway`, which prints a failure to start the CLI as one redacted line.
   - `ship-gate`: `pinSha`, `prepareWorktree` (marked, LF, refused when unmarked or inside the repository), `runGate`
-    (the host's steps in order, the first failure stops it, `retry` reports a flake), receipts per full sha reused for
-    the same base, fingerprint and key within a day and cleared before a gate, and a pid lock. Bin `agentkit-ship-gate`.
+    (the lock first, then a reused receipt or the worktree prepared at the sha, then the host's steps in order there; the
+    first failure stops it, `retry` reports a flake). A receipt per full sha, written only for a gate run in a prepared
+    worktree, reused for the same base, fingerprint and key within a day and cleared before a gate; pruning touches
+    receipt files only. A pid lock whose stale takeover goes through a guard file, so only one taker owns it, and whose
+    release removes only its own lock. Bin `agentkit-ship-gate`.
   - `bundle-budget`: the eager payload out of index.html; absolute limits and a recorded size plus slack; lazy-only
     chunks, fonts, a named file the build lacks. Bin `agentkit-bundle-budget`.
   - `contrast`: CSS Color 4 colour parsing, WCAG 2.x ratios with translucent foregrounds composited, theme blocks read
@@ -25,8 +29,8 @@ Per package, newest first. Versions are `0.1.<CI run number>`; an entry names th
 
 ### Unreleased
 
-- **First release.** `tokens.css`: the colour roles EoD and Relay share, neutral light and dark defaults at zero
-  specificity; `focus.css`: the keyboard focus ring; `motion.css`: the reduced-motion contract (the device or
+- **First release.** `tokens.css`: the colour roles EoD and Relay share, neutral light and dark defaults in the
+  cascade layer `agentkit-tokens`; `focus.css`: the keyboard focus ring; `motion.css`: the reduced-motion contract (the device or
   `data-reduced-motion`, collapsed to 0.01ms and one iteration). The JS half: `TOKEN_NAMES`, `defaults`,
   `contrastPairs` (held by the tests), `focusRing`, `cssVar`, and `prefersReducedMotion`,
   `setReducedMotionPreference`, `subscribeReducedMotion`, `motionSafeDuration`, `motionSafeTransition`. From EoD's
