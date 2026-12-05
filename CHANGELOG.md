@@ -2,6 +2,23 @@
 
 Per package, newest first. Versions are `0.1.<CI run number>`; an entry names the first version that carries it.
 
+## AgentKit.Postgres
+
+### Unreleased
+
+- **First release.** Lifted from Relay (`Migrator.cs`, `WorkerLease.cs`, the event guard), taking Echo of Dreams'
+  behaviour where it was stronger; the README lists where they differed and what each changes to move over.
+  - `AppendOnly.GuardSql(table, clearable…)` attaches `fn_guard_append_only` (from `PostgresSchema.ReadScript()`):
+    DELETE, TRUNCATE and every UPDATE refused with SQLSTATE `23001`, except clearing a named single-column foreign key
+    once the row it points at is gone (`ON DELETE SET NULL`).
+  - `WorkerLeases` on `worker_cursor`: `ClaimAsync` answers `Claimed` (a claim id and the window (from, to]), `Held`,
+    `NotDue` or `NothingNew`, never throwing for those. A per-key try-lock, database time only, an abandoned lease
+    taken over after it runs out, the window held behind the oldest open transaction (`LeaseOptions.MaxHold`, off with
+    zero). `FinishAsync` moves the mark, `ReleaseAsync` leaves it; both answer false once the claim lost its lease.
+  - `Migrator.RunAsync`: each `MigrationScript` once, in its own transaction with the `schema_migrations` row that
+    records it, under a session advisory lock on an unpooled connection; `LockTimeout` per attempt, `LockRetryFor` to
+    retry a script that timed out on a lock, `AfterScripts` for grants and seeds under the lock. A failed script
+    throws `MigrationFailedException` naming it, with nothing of it applied.
 ## AgentKit.Storage
 
 ### Unreleased

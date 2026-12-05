@@ -10,6 +10,7 @@
     <Project Path="src/AgentKit.Mail/AgentKit.Mail.csproj" />
     <Project Path="src/AgentKit.Export/AgentKit.Export.csproj" />
     <Project Path="src/AgentKit.Fal/AgentKit.Fal.csproj" />
+    <Project Path="src/AgentKit.Postgres/AgentKit.Postgres.csproj" />
     <Project Path="src/AgentKit.Storage/AgentKit.Storage.csproj" />
   </Folder>
   <Folder Name="/tests/">
@@ -23,6 +24,7 @@
     <Project Path="tests/AgentKit.Mail.Tests/AgentKit.Mail.Tests.csproj" />
     <Project Path="tests/AgentKit.Export.Tests/AgentKit.Export.Tests.csproj" />
     <Project Path="tests/AgentKit.Fal.Tests/AgentKit.Fal.Tests.csproj" />
+    <Project Path="tests/AgentKit.Postgres.Tests/AgentKit.Postgres.Tests.csproj" />
     <Project Path="tests/AgentKit.Storage.Tests/AgentKit.Storage.Tests.csproj" />
   </Folder>
 </Solution>
