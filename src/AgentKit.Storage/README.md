@@ -68,8 +68,10 @@ every URL points, for a page's Content-Security-Policy. `SigV4QueryPresigner` is
 
 What was verified where: the signatures are pinned offline against AWS's published example and Echo of Dreams' PUT
 vector (below). That a store refuses a length mismatch, and which stores check `x-amz-checksum-sha256`, is SigV4's and
-S3's documented behaviour: this package's tests don't reach a store, and neither consumer has recorded a live refusal
-test against R2, Tigris or MinIO. Relay's decision 0022 treats an ignored checksum as possible on some buckets.
+S3's documented behaviour: this package's tests don't reach a store. Echo of Dreams' R2 plan
+(`MEDIA_RATING_AND_HOSTING.md`, delivery step 1 "Probe") names exactly that probe (exact size 200; ±1 byte, another
+type, expired → 403), but no recorded result was found there or in Relay's `docs/`; none exists for Tigris or MinIO.
+Relay's decision 0022 treats an ignored checksum as possible on some buckets.
 
 ## Tests
 
@@ -82,8 +84,9 @@ test against R2, Tigris or MinIO. Relay's decision 0022 treats an ignored checks
 - The whole-second signing moment, the exact `ExpiresAt`, the window's bounds, the scheme and port, the overrides'
   encoding and order, the checksum, every refused input, and that no secret or signature is printed.
 
-AWS's general SigV4 test suite signs the `Authorization` header over a hashed payload, so it doesn't apply to a
-query-string `UNSIGNED-PAYLOAD` presigner. Echo of Dreams' `PresignedUrlWindowAndSchemeTests`, which compares GET
+AWS's general SigV4 test suite (published on GitHub) was not consulted for this release; AWS's IAM signing guide shows
+its query-string example with no signature value, so the S3 example above is the one published query-string vector in
+hand. Echo of Dreams' `PresignedUrlWindowAndSchemeTests`, which compares GET
 signatures with the AWS SDK's own presigner, stays in Echo of Dreams after it moves over and keeps pinning the package
 from there: this package takes no SDK dependency, not even in its tests.
 
@@ -121,13 +124,16 @@ Each consumer references `AgentKit.Storage` (exact version pin, auditor first) a
   injected `TimeProvider`. `GeneratePresignedUrlAsync` becomes `PresignGet(key, ttl, new S3GetOptions {
   ResponseContentDisposition = … })` or `PresignPut`; `BuildPresignedPut` returns `(put.Url, put.Headers,
   put.ExpiresAt.UtcDateTime)`. `SigningNow` and `ExpirySeconds` go: the package does both. The URLs are byte-for-byte
-  what EoD signs today for every key it makes and every content type without a run of spaces (one with a run signed
-  today fails at the store; the package signs it as the store reads it). An endpoint variable with a path now throws
+  what EoD signs today for every key it makes and every content type without a run of spaces. That is the one
+  deliberate signing change: AWS's canonical form ("convert sequential spaces to a single space", the IAM guide's
+  *Create a signed AWS API request*) signs such a value with one space where EoD signs it as given; whether R2 or
+  Tigris then refuses EoD's form is not verified. An endpoint variable with a path now throws
   at start instead of being dropped.
 - `BucketTarget` / `BucketConnection` stay: they name EoD's two buckets and their capability flags. `Resolve` can call
   `S3BucketOptions.FromVariables` with an `S3BucketVariables` per target.
 - `SupportAPI/Storage/S3SupportObjectStore.PresignDownloadAsync` still signs through the SDK's `GetPreSignedURL`, the
-  path `BucketStorageBase` left on 2026-11-29: its links read 599 or 601 seconds under clock skew, and the `ExpiresAt`
+  path `BucketStorageBase` left on 2026-11-29: being the same SDK call, its links should read 599 or 601 seconds under
+  clock skew as the gallery's did (inferred, not observed on Support), and the `ExpiresAt`
   it states is an unrounded now plus the TTL, not the URL's end. Move it to `PresignGet` with both overrides
   (`ContentDispositionFor(fileName)` and the inline-safe type). `CreatePostPolicy` in the same file states its expiry
   from an unrounded now while the policy's `expiration` is written to the second: cut `now` to the second as
