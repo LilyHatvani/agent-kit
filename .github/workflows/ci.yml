@@ -141,5 +141,6 @@ jobs:
               echo "$name@$version is already on npm: skipped"
               continue
             fi
-            npm publish "$tgz" --provenance --access public
+            # "./" matters: npm reads a bare "dir/file.tgz" as GitHub shorthand (user/repo) and tries git ls-remote.
+            npm publish "./$tgz" --provenance --access public
           done
