@@ -34,6 +34,19 @@ test('redaction replaces every secret, longest first, and keeps only a key from 
   assert.deepEqual(argSecrets(['--set', 'my-key=v1secret', '--set=A=v2secret', 'B=v3secret', '--service=api']), ['v1secret', 'v2secret', 'v3secret']);
 });
 
+test('--set KEY value: the value is its own argument and is redacted whole', () => {
+  assert.deepEqual(redactArgs(['variables', '--set', 'API_KEY', 'sk-live-0123456789', '-s', 'api']), ['variables', '--set', 'API_KEY', '[redacted]', '-s', 'api']);
+  assert.deepEqual(argSecrets(['variables', '--set', 'API_KEY', 'sk-live-0123456789', '-s', 'api']), ['sk-live-0123456789']);
+});
+
+test('every line of a multi-line secret is redacted, with \\n and \\r\\n endings alike', () => {
+  for (const eol of ['\n', '\r\n']) {
+    const pem = ['-----BEGIN KEY-----', 'MIIBOgIBAAJBAKj34GkxFhD9', '-----END KEY-----'].join(eol);
+    const out = redact(`first line: MIIBOgIBAAJBAKj34GkxFhD9${eol}and the whole: ${pem}`, [pem]);
+    assert.ok(!out.includes('MIIBOgIBAAJBAKj34GkxFhD9') && !out.includes('BEGIN KEY'), JSON.stringify(out));
+  }
+});
+
 /** A fake CLI: records each call and answers from `answer(args)`. */
 function fakeExec(answer) {
   const calls = [];
@@ -64,6 +77,23 @@ test('a failed call names the command and stderr, with the token and KEY=value r
     assert.ok(!error.message.includes(SECRET_VALUE) && !error.message.includes(TOKEN));
     return true;
   });
+});
+
+test('a multi-line value the CLI echoes back is redacted before stderr is cut to its first line', async () => {
+  for (const eol of ['\n', '\r\n']) {
+    const value = ['line-one-s3cret', 'line-two-s3cret'].join(eol);
+    const { exec } = fakeExec(() => {
+      throw Object.assign(new Error('failed'), { code: 2, stderr: `error: unexpected argument 'K=${value}' found` });
+    });
+    const railway = createRailway({ binary: 'railway', exec, env: {} });
+    for (const args of [['variables', '--set', `K=${value}`], ['variables', '--set', 'K', value]]) {
+      await assert.rejects(railway.json(args), (error) => {
+        assert.ok(!error.message.includes('s3cret'), JSON.stringify(error.message));
+        assert.ok(error.message.endsWith("unexpected argument 'K=[redacted]' found"), JSON.stringify(error.message));
+        return true;
+      });
+    }
+  }
 });
 
 test('a value the CLI echoes back in stderr is redacted too', async () => {

@@ -50,31 +50,42 @@ export function secretsFromEnv(env = process.env) {
   return RAILWAY_TOKEN_VARIABLES.map((k) => env[k]).filter((v) => typeof v === 'string' && v.length > 0);
 }
 
+const LINE_BREAK = /\r\n|\n|\r/;
+
 /**
- * `text` with every secret replaced by `[redacted]`. Secrets shorter than 4 characters are ignored (redacting `a`
- * would mangle the message and protect nothing).
+ * `text` with every secret replaced by `[redacted]`, and every line of a multi-line secret too (as written and
+ * trimmed), so a message cut to one line can't keep a line of it. Secrets and lines shorter than 4 characters are
+ * ignored (redacting `a` would mangle the message and protect nothing).
  * @param {string} text
  * @param {Array<string | undefined | null>} secrets
  */
 export function redact(text, secrets) {
   let out = String(text);
-  const list = secrets.filter((s) => typeof s === 'string' && s.length >= 4).sort((a, b) => b.length - a.length);
+  const pieces = secrets
+    .filter((s) => typeof s === 'string')
+    .flatMap((s) => [s, ...s.split(LINE_BREAK).flatMap((line) => [line, line.trim()])]);
+  const list = [...new Set(pieces)].filter((s) => s.length >= 4).sort((a, b) => b.length - a.length);
   for (const s of list) out = out.split(s).join('[redacted]');
   return out;
 }
 
 /**
- * Where a variable's value sits in one argument: `[kept, value]`, or null for an argument that carries none.
+ * Where a variable's value sits in argument `i`: `[kept, value]`, or null for an argument that carries none.
  * - the argument after `--set`: everything after its first `=` (`my-key=v`, `KEY.X=v`, `K=a=b`);
+ * - `--set KEY value`: the argument after the key, whole;
  * - `--set=KEY=value` or any `--flag=KEY=value`: everything after the key's `=`;
  * - a bare `KEY=value` (a key without spaces, not a flag): everything after the first `=`.
  * `--service=api` carries none.
+ * @param {string[]} args
+ * @param {number} i
  */
-function splitValue(arg, previous) {
-  if (previous === '--set') {
-    const i = arg.indexOf('=');
-    return i >= 0 ? [arg.slice(0, i + 1), arg.slice(i + 1)] : null;
+function splitValue(args, i) {
+  const arg = args[i];
+  if (args[i - 1] === '--set') {
+    const at = arg.indexOf('=');
+    return at >= 0 ? [arg.slice(0, at + 1), arg.slice(at + 1)] : null;
   }
+  if (args[i - 2] === '--set' && !args[i - 1].includes('=')) return ['', arg];
   const flagged = arg.match(/^(--?[\w-]+=[^=]*=)([\s\S]*)$/);
   if (flagged) return [flagged[1], flagged[2]];
   const bare = arg.match(/^([^-=\s][^=\s]*=)([\s\S]*)$/);
@@ -84,7 +95,7 @@ function splitValue(arg, previous) {
 /** An argument list as a message may show it: every variable's value replaced by `[redacted]`, its key kept. */
 export function redactArgs(args) {
   return args.map((a, i) => {
-    const split = splitValue(a, args[i - 1]);
+    const split = splitValue(args, i);
     return split ? `${split[0]}[redacted]` : a;
   });
 }
@@ -92,7 +103,7 @@ export function redactArgs(args) {
 /** The variable values an argument list carries (what `redactArgs` hides), to redact them anywhere else too. */
 export function argSecrets(args) {
   return args.flatMap((a, i) => {
-    const split = splitValue(a, args[i - 1]);
+    const split = splitValue(args, i);
     return split && split[1] ? [split[1]] : [];
   });
 }
@@ -143,10 +154,12 @@ export function createRailway({ binary, project, environment, timeoutMs = 60_000
     try {
       ({ stdout } = await exec(bin(), full, { maxBuffer: 256 * 1024 * 1024, windowsHide: true, timeout: timeoutMs, env }));
     } catch (error) {
-      const firstLine = String(error?.stderr ?? '').split('\n').map((l) => l.trim()).find(Boolean);
+      // The CLI may echo an argument back ("unexpected argument 'KEY=value'"): its values are redacted like the tokens,
+      // over the whole of stderr BEFORE it is cut to one line, so no line of a multi-line value survives the cut.
+      const secretsHere = [...known(), ...argSecrets(full)];
+      const firstLine = redact(String(error?.stderr ?? ''), secretsHere).split(LINE_BREAK).map((l) => l.trim()).find(Boolean);
       const why = error?.killed ? `timed out after ${timeoutMs} ms` : firstLine ?? (error?.code !== undefined ? `exit ${error.code}` : 'failed');
-      // The CLI may echo an argument back ("unexpected argument 'KEY=value'"): its values are redacted like the tokens.
-      throw new RailwayError(redact(`${shown} failed: ${why}`, [...known(), ...argSecrets(full)]), { code: error?.code });
+      throw new RailwayError(redact(`${shown} failed: ${why}`, secretsHere), { code: error?.code });
     }
     try {
       return JSON.parse(stdout);

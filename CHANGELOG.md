@@ -14,12 +14,6 @@ Per package, newest first. Versions are `0.1.<CI run number>`; an entry names th
     `json`, `variables` (only the keys asked for) and `variableNames`. A failure names the command and stderr with every
     variable value the arguments carry and the Railway tokens redacted; stdout never reaches an error. Bin
     `agentkit-railway`, which prints a failure to start the CLI as one redacted line.
-  - `ship-gate`: `pinSha`, `prepareWorktree` (marked, LF, refused when unmarked or inside the repository), `runGate`
-    (the lock first, then a reused receipt or the worktree prepared at the sha, then the host's steps in order there; the
-    first failure stops it, `retry` reports a flake). A receipt per full sha, written only for a gate run in a prepared
-    worktree, reused for the same base, fingerprint and key within a day and cleared before a gate; pruning touches
-    receipt files only. A pid lock whose stale takeover goes through a guard file, so only one taker owns it, and whose
-    release removes only its own lock. Bin `agentkit-ship-gate`.
   - `bundle-budget`: the eager payload out of index.html; absolute limits and a recorded size plus slack; lazy-only
     chunks, fonts, a named file the build lacks. Bin `agentkit-bundle-budget`.
   - `contrast`: CSS Color 4 colour parsing, WCAG 2.x ratios with translucent foregrounds composited, theme blocks read
