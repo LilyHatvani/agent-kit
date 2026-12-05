@@ -257,7 +257,7 @@ public sealed class MetaTests : IDisposable
     [InlineData("V19.0")]
     [InlineData("v19.0.1")]
     [InlineData("v١٩.٠")]
-    [InlineData("v1234567890.0")]
+    [InlineData("v12345678901234567.0")]
     public void A_graph_version_that_isnt_v_digits_dot_digits_is_refused(string version)
     {
         var page = new FacebookPage("104000000000001", PageToken) { GraphVersion = version };
