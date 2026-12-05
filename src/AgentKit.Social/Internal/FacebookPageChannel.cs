@@ -11,12 +11,35 @@ namespace AgentKit.Social.Internal;
 /// <item>Retry: no key (<see cref="MetaChannelBase"/>); Facebook refuses an immediate duplicate (506).</item>
 /// </list>
 /// </summary>
-internal sealed class FacebookPageChannel(SocialChannelContext context, FacebookPage page) : MetaChannelBase(context, [page.AccessToken])
+internal sealed class FacebookPageChannel : MetaChannelBase
 {
     /// <summary>The longest message Facebook takes.</summary>
     public const int MaxLength = 63_206;
 
-    private readonly FacebookPage _page = page;
+    /// <summary>The longest version token taken: Graph versions are two short numbers.</summary>
+    private const int MaxVersionLength = 16;
+
+    private readonly FacebookPage _page;
+
+    public FacebookPageChannel(SocialChannelContext context, FacebookPage page) : base(context, [page.AccessToken])
+    {
+        _page = page;
+        if (!IsGraphVersion(page.GraphVersion))
+            throw new ArgumentException("The Facebook Graph API version is refused: it is v, digits, a dot and digits, as in v27.0.", nameof(page));
+    }
+
+    /// <summary>
+    /// <c>v&lt;digits&gt;.&lt;digits&gt;</c> (ASCII digits) and nothing else: the version is a path segment, so a <c>/</c>, <c>?</c>,
+    /// <c>..</c> or a line break can never reshape the request.
+    /// </summary>
+    internal static bool IsGraphVersion(string? version)
+    {
+        if (version is null || version.Length < 4 || version.Length > MaxVersionLength || version[0] != 'v') return false;
+        var dot = version.IndexOf('.', StringComparison.Ordinal);
+        return dot > 1 && dot < version.Length - 1
+            && version.AsSpan(1, dot - 1).IndexOfAnyExceptInRange('0', '9') < 0
+            && version.AsSpan(dot + 1).IndexOfAnyExceptInRange('0', '9') < 0;
+    }
 
     public override string Network => SocialNetworks.Facebook;
 

@@ -227,6 +227,8 @@ App Review an app posts only for its Threads testers, added under App roles and 
   once it is a day old and before it expires. Store the token the answer carries.
 - The token goes as Meta documents it, the `access_token` parameter (form or query); a message that echoes it is
   scrubbed. 250 posts a profile a day; more than 5 links in a post are refused.
+- `Host` (`https://graph.threads.net` by default; `graph.threads.com` works too) must be public https, or the channel
+  refuses it before the token goes anywhere. Only its origin is used: a path or query on it is dropped.
 
 **Facebook Page** (Graph API, a Page access token with `pages_manage_posts` and `pages_read_engagement`, from a person
 with a role on the Page that may post; a Page token made from a long-lived user token has no expiry date). Facebook has
@@ -234,7 +236,7 @@ no API to post on a person's own profile.
 - `POST https://graph.facebook.com/{GraphVersion}/{page}/feed` with `message` (the words and the tags) and `link`;
   Facebook builds the preview. The id is `{page}_{post}`; the address is `permalink_url`, read after (best effort),
   else `https://www.facebook.com/{id}`. `GraphVersion` is `v27.0` by default: Meta retires each version about two
-  years after it ships.
+  years after it ships. It must be `v<digits>.<digits>`; anything else is refused when the channel is made.
 - No pictures uploaded: Facebook shows the link's own picture; a note says so.
 - Meta's error codes decide the category for both: 190 (an expired or invalid token) and 10 or 200–299 (a missing
   permission) are `Auth`; 4, 17, 32, 341, 613, 80001 (throttling) and 368 (a temporary block) are `RateLimited`; 506

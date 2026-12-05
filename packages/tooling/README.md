@@ -63,7 +63,9 @@ module entry, its `modulepreload`s and its stylesheets. Every other `.js` file i
 - **Lazy-only chunks** fail the moment one is in the initial payload, at any size, and when no emitted file carries the
   prefix any more (the check would prove nothing).
 - **Fonts** (opt-in): only the listed formats, never in the initial payload, never a font CDN.
-- A file `index.html` names that the build lacks fails; it never just makes the number smaller.
+- A file `index.html` names that the build lacks fails; it never just makes the number smaller. Neither does a tag it
+  can't read: attributes are read quoted or unquoted, and a module script with an empty `src` (or a `modulepreload` or
+  stylesheet with an empty `href`) fails. An inline module script is not the entry.
 - Several apps in one file: `{ "slackGzipBytes": …, "root": "..", "packages": { "<folder>": { … } } }`, each dist at
   `<root>/<folder>/<dist>`, root relative to the file.
 - **Bin** `agentkit-bundle-budget [--config bundle-budget.json] [--package <name>] [--verbose] [--write]`. `--write`

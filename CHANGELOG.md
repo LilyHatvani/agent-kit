@@ -18,6 +18,12 @@ Per package, newest first. Versions are `0.1.<CI run number>`; an entry names th
     chunks, fonts, a named file the build lacks. Bin `agentkit-bundle-budget`.
   - `contrast`: CSS Color 4 colour parsing, WCAG 2.x ratios with translucent foregrounds composited, theme blocks read
     out of a stylesheet, each pair on its worst ground with washes, unreadable colours failing. Bin `agentkit-contrast`.
+- **Fixed:** `bundle-budget` read only quoted attributes, so `<script type="module" src=/assets/index-abc.js>` (an
+  unquoted `src`, `type`, `rel` or `href`) left the entry out of the eager payload and measured it as a lazy chunk: the
+  initial-size budget passed while the real payload was over it. index.html's tags are now read the way HTML reads
+  them (double-quoted, single-quoted or unquoted values, by exact attribute name, comments skipped), and a module script
+  whose `src` is empty, or a `modulepreload` or stylesheet whose `href` is, is an error. An inline module script is not
+  an entry.
 
 ## @dream-agent-kit/tokens (npm)
 
@@ -123,6 +129,11 @@ Per package, newest first. Versions are `0.1.<CI run number>`; an entry names th
   and permissions as `Auth`, throttling and 368 as `RateLimited`, 506 as `Rejected`), send no pictures (with a note),
   and have no idempotency key, so a retry after a lost answer is `Unconfirmed`. `SocialNetworks.Threads` and
   `SocialNetworks.Facebook` name them.
+- **Fixed:** the Threads and Facebook settings weren't checked the way Mastodon's and Bluesky's are. The channel
+  (and `RefreshThreadsTokenAsync`) now refuses a `ThreadsAccount.Host` that isn't public https ("The Threads host
+  address is refused: …") before the token goes anywhere, and uses only its origin, so a path or query can't reshape a
+  request. A `FacebookPage.GraphVersion` other than `v<digits>.<digits>` (a `/`, `?`, `..` or line break in it) is
+  refused too. Neither message carries the value or the token.
 - **Fixed:** a forum or thread webhook (`DiscordWebhook` with `?thread_id=<id>`) posted to the channel above the
   thread: the URL's `thread_id` was dropped. It is sent with Execute Webhook now, so the post lands in the thread and its
   address is the thread's. A `thread_id` that isn't one snowflake (empty, not digits, given twice) is refused.

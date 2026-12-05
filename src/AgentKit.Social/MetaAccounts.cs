@@ -19,7 +19,10 @@ public sealed class ThreadsAccount(string accessToken, string userId = "me")
     /// <summary>The Threads user id, or <c>me</c> (not secret).</summary>
     public string UserId { get; } = ValidId(userId, nameof(userId), allowMe: true);
 
-    /// <summary>The API's host; Meta documents both <c>graph.threads.net</c> and <c>graph.threads.com</c>.</summary>
+    /// <summary>
+    /// The API's host; Meta documents both <c>graph.threads.net</c> and <c>graph.threads.com</c>. Only its origin is used,
+    /// and the channel refuses one that isn't public https.
+    /// </summary>
     public Uri Host { get; init; } = new("https://graph.threads.net");
 
     /// <summary>How long to wait between reads of a post's container while Threads prepares it.</summary>
@@ -56,7 +59,10 @@ public sealed class FacebookPage(string pageId, string accessToken)
     /// <summary>The Page access token.</summary>
     internal string AccessToken { get; } = BlueskyAccount.Required(accessToken, nameof(accessToken));
 
-    /// <summary>The Graph API version posted to; Meta retires each version about two years after its release.</summary>
+    /// <summary>
+    /// The Graph API version posted to, <c>v&lt;digits&gt;.&lt;digits&gt;</c> (the channel refuses anything else); Meta retires
+    /// each version about two years after its release.
+    /// </summary>
     public string GraphVersion { get; init; } = "v27.0";
 
     /// <inheritdoc />

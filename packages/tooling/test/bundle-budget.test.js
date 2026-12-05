@@ -50,6 +50,43 @@ test('the eager set is the module entry, its preloads and the stylesheets, whate
   assert.throws(() => eagerAssetsFromHtml('<html></html>'), /no <script type="module"> entry/);
 });
 
+test('an unquoted src, type, rel or href is read like a quoted one, so the entry stays eager', () => {
+  const html =
+    '<html><head><script type=module src=/assets/index-x1.js crossorigin></script>' +
+    '<link rel=modulepreload href=/assets/vendor-x2.js><link href=/assets/index-x3.css rel=stylesheet></head></html>';
+  const m = measureDist(build(tmp(), { html }));
+  assert.deepEqual(m.eager.map((a) => a.file).sort(), ['assets/index-x1.js', 'assets/index-x3.css', 'assets/vendor-x2.js']);
+  assert.deepEqual(m.lazy.map((a) => a.file), ['assets/Settings-a1.js']);
+});
+
+test('an unquoted src beside a quoted type is still the entry', () => {
+  const html = '<script type="module" src=/assets/index-abc.js></script>';
+  assert.deepEqual(eagerAssetsFromHtml(html), ['/assets/index-abc.js']);
+});
+
+test('an unquoted href on a modulepreload or a stylesheet, and an unquoted rel, are eager', () => {
+  const html =
+    '<script type="module" src="/a.js"></script><link rel="modulepreload" href=/b.js>' +
+    "<link rel='stylesheet' href=/c.css><link rel=stylesheet href=\"/d.css\"><link rel=prefetch href=/e.js>";
+  assert.deepEqual(eagerAssetsFromHtml(html), ['/a.js', '/b.js', '/c.css', '/d.css']);
+});
+
+test('attributes are read by name: data-src is not src, and a > inside a quoted value does not end the tag', () => {
+  const html = '<script data-src="/decoy.js" title="a > b" type="module" src="/a.js"></script><link data-rel="stylesheet" href="/x.css">';
+  assert.deepEqual(eagerAssetsFromHtml(html), ['/a.js']);
+  assert.deepEqual(eagerAssetsFromHtml('<!-- <script type="module" src=""></script> --><script type="module" src="/a.js"></script>'), ['/a.js']);
+});
+
+test('a module script or an eager link whose address cannot be read is an error, never a smaller number', () => {
+  assert.throws(() => eagerAssetsFromHtml('<script type="module" src></script>'), /src can't be read/);
+  assert.throws(() => eagerAssetsFromHtml('<script type="module" src=""></script>'), /src can't be read/);
+  assert.throws(() => eagerAssetsFromHtml('<script type="module" src="/a.js"></script><link rel="stylesheet" href>'), /href can't be read/);
+  assert.throws(() => eagerAssetsFromHtml('<script type="module" src="/a.js"></script><link rel=modulepreload>'), /href can't be read/);
+  // An inline module script (a build plugin's) is not the entry: alone, there is no entry to measure.
+  assert.throws(() => eagerAssetsFromHtml('<script type="module">import("/a.js")</script>'), /no <script type="module"> entry/);
+  assert.deepEqual(eagerAssetsFromHtml('<script type="module">self.x=1</script><script type="module" src="/a.js"></script>'), ['/a.js']);
+});
+
 test('a measurement splits the build into eager and lazy, and leaves out what the host excludes', () => {
   const dir = build(tmp(), { extra: { 'sw.js': blob(1) } });
   const m = measureDist(dir, { exclude: ['sw.js'] });

@@ -207,4 +207,74 @@ public sealed class MetaTests : IDisposable
         Assert.Equal("threads:me", _host.Channels.Threads(new ThreadsAccount(ThreadsToken)).Id);
         Assert.Equal("facebook:104000000000001", Page().Id);
     }
+
+    [Theory]
+    [InlineData("http://graph.threads.net")]
+    [InlineData("http://graph.threads.net:443")]
+    [InlineData("https://localhost")]
+    [InlineData("https://127.0.0.1")]
+    [InlineData("https://10.0.0.5")]
+    [InlineData("https://192.168.1.10")]
+    [InlineData("https://169.254.169.254")]
+    [InlineData("https://[::1]")]
+    [InlineData("https://someone:hunter2@graph.threads.net")]
+    public async Task A_threads_host_that_isnt_public_https_is_refused_before_the_token_goes_anywhere(string host)
+    {
+        var account = new ThreadsAccount(ThreadsToken) { Host = new Uri(host) };
+        var posting = Assert.Throws<ArgumentException>(() => _host.Channels.Threads(account));
+        Assert.StartsWith("The Threads host address is refused: ", posting.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(ThreadsToken, posting.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("hunter2", posting.Message, StringComparison.Ordinal);
+        await Assert.ThrowsAsync<ArgumentException>(() => _host.Channels.RefreshThreadsTokenAsync(account));
+        Assert.Empty(_host.Network.Seen);
+    }
+
+    [Fact]
+    public async Task A_threads_host_is_its_origin_only_so_a_path_or_query_cannot_reshape_the_request()
+    {
+        ThreadsAnswers();
+        var account = new ThreadsAccount(ThreadsToken, "17841400000000001") { Host = new Uri("https://graph.threads.com/elsewhere/?x=1#y") };
+        var result = await _host.Channels.Threads(account).PostAsync(Post());
+
+        Assert.True(result.Posted, result.Failure?.Message);
+        Assert.Equal(new Uri("https://graph.threads.com/v1.0/17841400000000001/threads"), _host.Network.Seen[0].Uri);
+        Assert.All(_host.Network.Seen, r => Assert.Equal("graph.threads.com", r.Uri.Host));
+        Assert.All(_host.Network.Seen, r => Assert.StartsWith("/v1.0/", r.Uri.AbsolutePath, StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("v19.0/../me")]
+    [InlineData("v19.0/")]
+    [InlineData("v19.0?x=1")]
+    [InlineData("..")]
+    [InlineData("v19.0\n")]
+    [InlineData(" v19.0")]
+    [InlineData("19.0")]
+    [InlineData("v19")]
+    [InlineData("v.0")]
+    [InlineData("v19.")]
+    [InlineData("V19.0")]
+    [InlineData("v19.0.1")]
+    [InlineData("v١٩.٠")]
+    [InlineData("v1234567890.0")]
+    public void A_graph_version_that_isnt_v_digits_dot_digits_is_refused(string version)
+    {
+        var page = new FacebookPage("104000000000001", PageToken) { GraphVersion = version };
+        var e = Assert.Throws<ArgumentException>(() => _host.Channels.Facebook(page));
+        Assert.StartsWith("The Facebook Graph API version is refused: ", e.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(PageToken, e.Message, StringComparison.Ordinal);
+        if (version.Trim().Length > 0) Assert.DoesNotContain(version, e.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_graph_version_like_v19_0_is_the_path_segment_posted_to()
+    {
+        _host.Network.Respond = _ => FakeNetwork.Json(HttpStatusCode.OK, new { id = "104000000000001_900000000000003" });
+        var page = new FacebookPage("104000000000001", PageToken) { GraphVersion = "v19.0" };
+        var result = await _host.Channels.Facebook(page).PostAsync(Post());
+
+        Assert.True(result.Posted, result.Failure?.Message);
+        Assert.Equal(new Uri("https://graph.facebook.com/v19.0/104000000000001/feed"), _host.Network.Seen[0].Uri);
+    }
 }

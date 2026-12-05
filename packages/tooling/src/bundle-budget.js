@@ -14,31 +14,55 @@ import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from '
 import { dirname, extname, join, relative, resolve } from 'node:path';
 import { gzipSync } from 'node:zlib';
 
+/** An opening tag; a `>` inside a quoted value doesn't end it. */
+const openTag = (name) => new RegExp(`<${name}\\b(?:[^>"']|"[^"]*"|'[^']*')*>`, 'gi');
+
 /**
- * The eager asset list from a built index.html. Attribute order doesn't matter, and an index.html without a
- * `<script type="module">` is an error: a measurement that silently shrinks would pass forever.
+ * An opening tag's attributes as HTML reads them: names lowercased, the first of a repeated name wins, the value
+ * double-quoted, single-quoted or unquoted, and an attribute without a value is ''.
+ * @param {string} tag
+ * @returns {Map<string, string>}
+ */
+function attributes(tag) {
+  const attrs = new Map();
+  const body = tag.replace(/^<[^\s>/]+/, '').replace(/>$/, '');
+  for (const m of body.matchAll(/([^\s"'>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g)) {
+    const name = m[1].toLowerCase();
+    if (!attrs.has(name)) attrs.set(name, (m[2] ?? m[3] ?? m[4] ?? '').trim());
+  }
+  return attrs;
+}
+
+/**
+ * The eager asset list from a built index.html. Attribute order and quoting don't matter. An index.html without a
+ * `<script type="module" src>` entry is an error, and so is a module script, a `modulepreload` or a stylesheet whose
+ * address can't be read: a measurement that silently shrinks would pass forever. An inline module script (no `src`)
+ * is not an entry, and a commented-out tag is not read.
  * @param {string} html
  * @returns {string[]} hrefs as written
  */
 export function eagerAssetsFromHtml(html) {
   const assets = [];
-  let sawModuleScript = false;
-  for (const match of html.matchAll(/<script\b[^>]*>/gi)) {
-    const tag = match[0];
-    if (!/\btype=["']module["']/i.test(tag)) continue;
-    sawModuleScript = true;
-    const src = tag.match(/\bsrc=["']([^"']+)["']/i)?.[1];
-    if (src && !/^https?:/i.test(src)) assets.push(src);
+  let sawEntry = false;
+  const source = html.replace(/<!--[\s\S]*?-->/g, '');
+  for (const match of source.matchAll(openTag('script'))) {
+    const attrs = attributes(match[0]);
+    if (attrs.get('type')?.toLowerCase() !== 'module' || !attrs.has('src')) continue;
+    const src = attrs.get('src');
+    if (!src) throw new Error(`bundle-budget: index.html has a module script whose src can't be read: ${match[0]}`);
+    sawEntry = true;
+    if (!/^https?:/i.test(src)) assets.push(src);
   }
-  if (!sawModuleScript) {
+  if (!sawEntry) {
     throw new Error('bundle-budget: index.html contains no <script type="module"> entry. Did the build run?');
   }
-  for (const match of html.matchAll(/<link\b[^>]*>/gi)) {
-    const tag = match[0];
-    const rel = tag.match(/\brel=["']([^"']+)["']/i)?.[1]?.toLowerCase();
+  for (const match of source.matchAll(openTag('link'))) {
+    const attrs = attributes(match[0]);
+    const rel = attrs.get('rel')?.toLowerCase();
     if (rel !== 'modulepreload' && rel !== 'stylesheet') continue;
-    const href = tag.match(/\bhref=["']([^"']+)["']/i)?.[1];
-    if (!href || /^https?:/i.test(href)) continue;
+    const href = attrs.get('href');
+    if (!href) throw new Error(`bundle-budget: index.html has a ${rel} link whose href can't be read: ${match[0]}`);
+    if (/^https?:/i.test(href)) continue;
     assets.push(href);
   }
   return [...new Set(assets)];

@@ -18,17 +18,28 @@ namespace AgentKit.Social.Internal;
 /// <item>Retry: no key (<see cref="MetaChannelBase"/>).</item>
 /// </list>
 /// </summary>
-internal sealed class ThreadsChannel(SocialChannelContext context, ThreadsAccount account) : MetaChannelBase(context, [account.AccessToken])
+internal sealed class ThreadsChannel : MetaChannelBase
 {
     public const int MaxLength = 500;
 
-    private readonly ThreadsAccount _account = account;
+    private readonly ThreadsAccount _account;
+
+    /// <summary>The host's origin only: a path, query or fragment on <see cref="ThreadsAccount.Host"/> never reshapes a request.</summary>
+    private readonly string _origin;
+
+    public ThreadsChannel(SocialChannelContext context, ThreadsAccount account) : base(context, [account.AccessToken])
+    {
+        _account = account;
+        if (Fetch.PublicAddress.Refusal(account.Host, httpsOnly: true) is { } refusal)
+            throw new ArgumentException($"The Threads host address is refused: {refusal}", nameof(account));
+        _origin = account.Host.GetLeftPart(UriPartial.Authority);
+    }
 
     public override string Network => SocialNetworks.Threads;
 
     public override string Id => $"threads:{_account.UserId}";
 
-    private string Api => $"{_account.Host.AbsoluteUri.TrimEnd('/')}/v1.0";
+    private string Api => $"{_origin}/v1.0";
 
     public override SocialComposition Compose(SocialPost post)
     {
@@ -142,7 +153,7 @@ internal sealed class ThreadsChannel(SocialChannelContext context, ThreadsAccoun
     /// <summary>Trades a long-lived token for a fresh one (60 more days); the token must be at least a day old and not expired.</summary>
     internal async Task<ThreadsTokenRefresh> RefreshAsync(CancellationToken ct)
     {
-        var url = $"{_account.Host.AbsoluteUri.TrimEnd('/')}/refresh_access_token?grant_type=th_refresh_token&access_token={Uri.EscapeDataString(_account.AccessToken)}";
+        var url = $"{_origin}/refresh_access_token?grant_type=th_refresh_token&access_token={Uri.EscapeDataString(_account.AccessToken)}";
         try
         {
             using var request = new HttpRequestMessage(HttpMethod.Get, url);
