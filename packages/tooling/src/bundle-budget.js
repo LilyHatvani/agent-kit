@@ -247,7 +247,8 @@ function parseArgs(argv) {
 
 /**
  * The command: check every target (or `--package <name>`), or with `--write` record the measured sizes of the targets
- * that carry a recorded size. A lazy-only leak is never recorded.
+ * that carry a recorded size. A lazy-only leak, a lazy-only name the build no longer emits, or a named file it lacks is
+ * never recorded: those fail as a check would.
  * @param {string[]} argv
  * @param {{ cwd?: string, log?: (line: string) => void }} [options]
  * @returns {{ failed: boolean }}
@@ -267,7 +268,8 @@ export function runBundleBudget(argv, { cwd = process.cwd(), log = console.log }
     const label = t.name ? `${t.name}: ` : '';
     const m = measureDist(t.distDir, { exclude: t.entry.exclude });
     const leaks = lazyOnlyViolations(m.eager, t.entry.lazyOnlyChunks);
-    if (opts.write && t.entry.measuredGzipBytes !== undefined && leaks.length === 0 && m.missing.length === 0) {
+    const absent = missingLazyOnlyChunks(m.files, t.entry.lazyOnlyChunks);
+    if (opts.write && t.entry.measuredGzipBytes !== undefined && leaks.length === 0 && absent.length === 0 && m.missing.length === 0) {
       const next = recordMeasurement(t.entry, m);
       if (t.name) doc.packages[t.name] = next;
       else Object.assign(doc, next);

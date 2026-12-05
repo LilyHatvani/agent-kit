@@ -12,7 +12,7 @@ export declare function contrastRatio(foreground: string, ground: string): numbe
 
 export type ThemeSpec = string | { selector: string; extends?: string };
 export declare function readBlock(css: string, selector: string): Record<string, string>;
-export declare function readThemes(css: string, themes: Record<string, ThemeSpec>): Record<string, Record<string, string>>;
+export declare function readThemes(css: string, themes: Readonly<Record<string, ThemeSpec>>): Record<string, Record<string, string>>;
 
 export interface Wash {
   token: string;
@@ -20,13 +20,13 @@ export interface Wash {
 }
 export interface Pair {
   fg: string;
-  bg: string | string[];
+  bg: string | readonly string[];
   min: number;
   what?: string;
-  washes?: Wash[];
+  washes?: readonly Wash[];
   washedOnly?: boolean;
 }
-export type PairTuple = [fg: string, bg: string, min: number, what?: string];
+export type PairTuple = readonly [fg: string, bg: string, min: number, what?: string];
 export interface PairResult {
   theme: string;
   fg: string;
@@ -36,11 +36,11 @@ export interface PairResult {
   what: string;
   ok: boolean;
 }
-export declare function checkContrast(themes: Record<string, Record<string, string>>, pairs: Array<Pair | PairTuple>): { ok: boolean; results: PairResult[] };
+export declare function checkContrast(themes: Record<string, Record<string, string>>, pairs: ReadonlyArray<Pair | PairTuple>): { ok: boolean; results: PairResult[] };
 export declare function formatResult(result: PairResult): string;
 export interface ContrastConfig {
   css: string;
   themes: Record<string, ThemeSpec>;
-  pairs: Array<Pair | PairTuple>;
+  pairs: ReadonlyArray<Pair | PairTuple>;
 }
 export declare function runContrast(config: ContrastConfig, options?: { verbose?: boolean; log?: (line: string) => void }): { failed: number };

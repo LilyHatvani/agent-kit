@@ -24,6 +24,7 @@ test('redaction replaces every secret, longest first, and keeps only a key from 
   assert.equal(redact(`a ${TOKEN} b ${TOKEN}`, [TOKEN, 'rw_live', null]), 'a [redacted] b [redacted]');
   assert.equal(redact('abc', ['abc'.slice(0, 2)]), 'abc', 'a secret under 4 characters is ignored');
   assert.deepEqual(redactArgs(['variables', '--set', `DATABASE_URL=${SECRET_VALUE}`, '-s', 'api']), ['variables', '--set', 'DATABASE_URL=[redacted]', '-s', 'api']);
+  assert.deepEqual(redactArgs([`--set=DATABASE_URL=${SECRET_VALUE}`, '--service=api']), ['--set=DATABASE_URL=[redacted]', '--service=api']);
 });
 
 /** A fake CLI: records each call and answers from `answer(args)`. */

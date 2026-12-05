@@ -1,5 +1,3 @@
-import type { spawnSync } from 'node:child_process';
-
 export declare const RAILWAY_TOKEN_VARIABLES: string[];
 export declare function resolveRailwayBinary(options?: { platform?: string; npmRoot?: () => string; exists?: (path: string) => boolean }): string;
 export interface RailwayScope {
@@ -32,4 +30,4 @@ export declare function createRailway(options?: {
   secrets?: string[];
   env?: Record<string, string | undefined>;
 }): Railway;
-export declare function passthrough(args: string[], options?: { binary?: string; spawn?: typeof spawnSync; env?: Record<string, string | undefined> }): number;
+export declare function passthrough(args: string[], options?: { binary?: string; spawn?: (binary: string, args: string[], options: { stdio: "inherit"; env: Record<string, string | undefined> }) => { status: number | null; error?: Error }; env?: Record<string, string | undefined> }): number;

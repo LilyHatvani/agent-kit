@@ -63,9 +63,13 @@ export function redact(text, secrets) {
   return out;
 }
 
-/** An argument list as a message may show it: a `KEY=value` argument (`variables --set`) keeps only its key. */
+/** An argument list as a message may show it: a `KEY=value` argument (`variables --set`, also `--set=KEY=value`) keeps only its key. */
 export function redactArgs(args) {
-  return args.map((a) => (/^[A-Za-z_][A-Za-z0-9_]*=/.test(a) ? `${a.slice(0, a.indexOf('='))}=[redacted]` : a));
+  // `KEY=value`, and `--set=KEY=value` / `--flag=KEY=value`: everything after the variable's `=` goes.
+  return args.map((a) => {
+    const m = a.match(/^((?:--?[\w-]+=)?[A-Za-z_][A-Za-z0-9_]*)=/);
+    return m ? `${m[1]}=[redacted]` : a;
+  });
 }
 
 /** A failed or unreadable Railway call. Its message never holds the CLI's stdout or a secret. */

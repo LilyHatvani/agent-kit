@@ -47,7 +47,11 @@ import '@dream-agent-kit/tokens/motion.css'; // last
 ## Moving over
 
 **Echo of Dreams**
-- `shared/styles/theme-variables.css` (Midnight) stays: it is EoD's palette, and it overrides these names.
+- `shared/styles/theme-variables.css` (Midnight) stays: it is EoD's palette, and it overrides these names. The roles
+  only Relay uses (`--color-surface-sunken`, `-raised`, `--color-border-strong`, `--color-text-on-primary`,
+  `--color-primary-hover`, `-tint`, `--color-inverse-*`, `--color-warning-*`, `--color-overlay`) have no Midnight value,
+  so with `tokens.css` imported they resolve to the neutral light defaults: give them Midnight values before a component
+  reads one, or import only `focus.css` and `motion.css` until then.
 - `shared/ui/src/css/focus.css` → `@dream-agent-kit/tokens/focus.css` (the same rule; width and offset are now tokens
   with 2px as their fallback).
 - `shared/ui/src/css/motion.css` → `@dream-agent-kit/tokens/motion.css`. EoD keeps its `.dui-marquee` rule in its own

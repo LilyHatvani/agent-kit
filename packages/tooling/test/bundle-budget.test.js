@@ -105,12 +105,13 @@ test('a file index.html names but the build lacks is a failure, not a smaller nu
   assert.deepEqual(r.failures, ['assets/gone.js is named by index.html but missing from the build']);
 });
 
-test('the command reads one target or several, and --write records only recorded sizes, never a leak', () => {
+test('the command reads one target or several, and --write records only recorded sizes, never a leak or a vanished lazy-only chunk', () => {
   const root = tmp();
   build(join(root, 'app', 'dist'));
   build(join(root, 'leaky', 'dist'), { html: '<script type="module" src="/assets/index-x1.js"></script><link rel="modulepreload" href="/assets/Settings-a1.js">' });
   const config = join(root, 'budget.json');
-  writeFileSync(config, JSON.stringify({ slackGzipBytes: 50 * KB, packages: { app: { measuredGzipBytes: 1 }, leaky: { measuredGzipBytes: 1, lazyOnlyChunks: ['Settings-'] } } }));
+  build(join(root, 'renamed', 'dist'));
+  writeFileSync(config, JSON.stringify({ slackGzipBytes: 50 * KB, packages: { app: { measuredGzipBytes: 1 }, leaky: { measuredGzipBytes: 1, lazyOnlyChunks: ['Settings-'] }, renamed: { measuredGzipBytes: 1, lazyOnlyChunks: ['Gone-'] } } }));
   const lines = [];
   const log = (l) => lines.push(l);
 
@@ -120,6 +121,7 @@ test('the command reads one target or several, and --write records only recorded
   assert.ok(doc.packages.app.measuredGzipBytes > 5 * KB, 'app was recorded');
   assert.equal(doc.packages.app.measuredAssets, 3);
   assert.equal(doc.packages.leaky.measuredGzipBytes, 1, 'the leaky package was not');
+  assert.equal(doc.packages.renamed.measuredGzipBytes, 1, 'nor one whose lazy-only chunk is no longer emitted');
   assert.equal(runBundleBudget(['--config', config, '--package', 'nope'], { log }).failed, false);
   assert.match(lines.at(-1), /nope has no entry/);
 });
