@@ -36,8 +36,8 @@ jobs:
     env:
       AGENTKIT_TEST_ADMIN_CONNECTION: Host=localhost;Username=postgres;Password=postgres;Database=postgres
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
         with:
           global-json-file: global.json
       - run: dotnet build AgentKit.slnx -c Release
@@ -54,7 +54,7 @@ jobs:
       - run: dotnet test --project tests/AgentKit.Storage.Tests -c Release --no-build
       # Packing on every run surfaces packaging errors before any publish key exists.
       - run: dotnet pack AgentKit.slnx -c Release --no-build -o artifacts
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: packages
           path: artifacts/*
@@ -73,11 +73,11 @@ jobs:
       id-token: write
       contents: read
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: packages
           path: artifacts
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 10.0.x
       - name: Exchange the OIDC token for a short-lived nuget.org key
@@ -93,8 +93,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
       - run: npm ci
@@ -102,7 +102,7 @@ jobs:
       # The same version as the NuGet packages: 0.1.<run number>, stamped at pack time; the tree stays 0.1.0-dev.
       - run: npm version "0.1.${AGENTKIT_BUILD_NUMBER}" --no-git-tag-version --workspaces
       - run: mkdir -p artifacts && npm pack --workspaces --pack-destination artifacts
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: npm-packages
           path: artifacts/*.tgz
@@ -121,11 +121,11 @@ jobs:
       id-token: write
       contents: read
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: npm-packages
           path: artifacts
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org
