@@ -30,8 +30,9 @@ public static class SigV4QueryPresigner
     /// with <c>/</c>) at <paramref name="origin"/>, whose scheme it keeps (an <c>http</c> endpoint signs <c>http</c>, an
     /// <c>https</c> one <c>https</c>). <paramref name="signedHeaders"/> must not name <c>host</c>: it is always signed,
     /// from <paramref name="origin"/>'s host and port (the port only when it isn't the scheme's default). Header names are
-    /// case-insensitive; their values are signed as SigV4 canonicalises them (trimmed, runs of spaces as one), and a value
-    /// with a control character is refused. <paramref name="query"/> is extra query parameters, part of the signature like
+    /// case-insensitive RFC 7230 tokens, trimmed; two names that differ only by case are refused. Values are signed
+    /// trimmed, exactly as Echo of Dreams signs them, and a value holding a control character anywhere (a leading or
+    /// trailing line break or tab included) is refused. <paramref name="query"/> is extra query parameters, part of the signature like
     /// every other (S3's <c>response-content-disposition</c>: the holder can't change it); it must not name an
     /// <c>X-Amz-</c> parameter. The URL lives exactly <paramref name="expiresSeconds"/> from <paramref name="nowUtc"/>'s
     /// whole second (<c>X-Amz-Date</c> carries no fraction), so a caller that states the expiry passes a whole-second
@@ -69,11 +70,14 @@ public static class SigV4QueryPresigner
         var headers = new SortedDictionary<string, string>(StringComparer.Ordinal) { ["host"] = host };
         foreach (var (name, value) in signedHeaders)
         {
-            var lower = name.Trim().ToLowerInvariant();
-            if (lower.Length == 0)
-                throw new ArgumentException("A signed header has no name.", nameof(signedHeaders));
+            // The name is never echoed into a message when it is refused: it is the caller's input and may be anything.
+            var lower = (name ?? "").Trim().ToLowerInvariant();
+            if (!IsToken(lower) || (name ?? "").Any(char.IsControl))
+                throw new ArgumentException("A signed header's name is not an HTTP token (RFC 7230).", nameof(signedHeaders));
             if (lower == "host")
                 throw new ArgumentException("host is always signed from the origin; don't pass it.", nameof(signedHeaders));
+            if (headers.ContainsKey(lower))
+                throw new ArgumentException($"The signed header {lower} is named twice (names are case-insensitive).", nameof(signedHeaders));
             headers[lower] = CanonicalHeaderValue(lower, value);
         }
         var signedHeaderList = string.Join(';', headers.Keys);
@@ -163,29 +167,23 @@ public static class SigV4QueryPresigner
     }
 
     /// <summary>
-    /// A signed header's value as SigV4 canonicalises it: trimmed, each run of spaces as one space. A control character
-    /// (a line break would end the header) is refused; the message names the header, never the value.
+    /// A signed header's value as Echo of Dreams signs it: trimmed, inner spaces kept as given. A control character
+    /// anywhere in the value as passed, checked before trimming (a line break would end the header, and a trimmed one
+    /// would be signed but sent otherwise), is refused. The message names the header, never the value.
     /// </summary>
     private static string CanonicalHeaderValue(string name, string value)
     {
-        ArgumentNullException.ThrowIfNull(value, name);
-        var builder = new StringBuilder(value.Length);
-        var space = false;
-        foreach (var c in value.Trim())
-        {
-            if (char.IsControl(c))
-                throw new ArgumentException($"The signed header {name} holds a control character.", nameof(value));
-            if (c == ' ')
-            {
-                space = true;
-                continue;
-            }
-            if (space) builder.Append(' ');
-            space = false;
-            builder.Append(c);
-        }
-        return builder.ToString();
+        if (value is null)
+            throw new ArgumentException($"The signed header {name} has no value.", nameof(value));
+        if (value.Any(char.IsControl))
+            throw new ArgumentException($"The signed header {name} holds a control character.", nameof(value));
+        return value.Trim();
     }
+
+    /// <summary>An RFC 7230 token: one or more of <c>!#$%&amp;'*+-.^_`|~</c>, digits and ASCII letters.</summary>
+    private static bool IsToken(string name) =>
+        name.Length > 0 && name.All(c => c is >= 'a' and <= 'z' or >= 'A' and <= 'Z' or >= '0' and <= '9'
+            or '!' or '#' or '$' or '%' or '&' or '\'' or '*' or '+' or '-' or '.' or '^' or '_' or '`' or '|' or '~');
 
     private static byte[] Hmac(byte[] key, string data) => HMACSHA256.HashData(key, Encoding.UTF8.GetBytes(data));
 

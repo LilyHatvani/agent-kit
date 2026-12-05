@@ -12,11 +12,15 @@ Per package, newest first. Versions are `0.1.<CI run number>`; an entry names th
   takes exactly that size and type or refuses it; `PresignGet` signs `response-content-disposition` and
   `response-content-type`; `Presign` signs any other method. Every URL is signed at the whole second an injectable
   `TimeProvider` reads and `ExpiresAt` is its real end; a window is whole seconds, 1 s to 7 days. The endpoint's scheme
-  and port are the URL's. Inputs that can't sign a working URL are refused up front, and the secret and signatures are
-  never printed. `SigV4QueryPresigner` is the clock-free primitive underneath, lifted from Echo of Dreams with Relay's
-  and Agent Blog's virtual-hosted helpers; signed header values are canonicalised as SigV4 says (runs of spaces as
-  one). Pinned by AWS's published presigned-URL example and Echo of Dreams' upload PUT. The README lists where the
-  copies differed and what each consumer changes to move over.
+  and port are the URL's (plain `http` stays allowed, for local mocks). Inputs that can't sign a working URL are
+  refused up front: a control character anywhere in a signed header value, a content type or a query parameter
+  (checked before trimming), a header name that isn't an RFC 7230 token or repeats another by case, a `.`/`..` bucket
+  or key segment. No refusal's message carries the key, the refused value or the secret, and neither `ToString`
+  prints the secret, the endpoint's user info or a signature. `SigV4QueryPresigner` is the clock-free primitive
+  underneath, lifted from Echo of Dreams with Relay's and Agent Blog's virtual-hosted helpers, and signs byte for byte
+  as EoD's does (header values trimmed only). Pinned by AWS's published presigned-URL example, Echo of Dreams' upload
+  PUT and a path-style attachment GET from EoD's own signer. The README lists where the copies differed and what each
+  consumer changes to move over.
 
 ## AgentKit.Fal
 

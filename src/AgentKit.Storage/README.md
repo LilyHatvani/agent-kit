@@ -42,18 +42,24 @@ every URL points, for a page's Content-Security-Policy. `SigV4QueryPresigner` is
   7 days; a fraction is refused, never cut. (The AWS SDK's presigner writes `X-Amz-Expires` from its clock-skew
   corrected now, so ten minutes read 599, 601 or 630 seconds: Echo of Dreams' 2026-11-29 finding, and the reason it
   signs its GETs by hand too.)
-- **The endpoint's scheme and port are the URL's.** An `http` endpoint (a local mock) signs `http`, an `https` one
-  `https`; a non-default port is part of the signed host. Path-style (`/bucket/key`, the default) or virtual-hosted
+- **The endpoint's scheme and port are the URL's.** An `http` endpoint signs `http`, an `https` one `https`; a
+  non-default port is part of the signed host. Plain `http` stays allowed on purpose: Echo of Dreams' local s3-mock
+  (`http://localhost:5097`) and a local MinIO run on it. Path-style (`/bucket/key`, the default) or virtual-hosted
   (`bucket.host/key`).
+- **Signed exactly as Echo of Dreams signs.** Header values are trimmed and otherwise signed as given (a run of spaces
+  inside a value stays a run), so every URL is byte-for-byte what EoD's signer gives for the same inputs.
 - **What can't sign a working URL is refused up front**, with a message that names the field: an endpoint with a path,
-  query or user info (a path would otherwise be dropped silently), an empty bucket or one with a `/`, a region or access
-  key with a `/` or a space, an empty secret, a virtual-hosted bucket that is no host name or an endpoint that is an IP;
-  a key that is empty, past S3's 1,024 UTF-8 bytes, or has a `.` or `..` segment (clients rewrite those before
-  sending); a PUT of no bytes; a content type, response override or signed header value holding a control character.
-- **Secrets stay out.** The package logs nothing. `S3BucketOptions.ToString()` prints `***` for the secret, and
-  `PresignedRequest.ToString()` leaves out the query, so neither the signature nor the credential reaches a log line
-  through them. No exception message carries the secret or a URL. A presigned URL is a bearer credential until it
-  expires: don't log `Url`.
+  query or user info (a path would otherwise be dropped silently), an empty bucket, one with a `/`, or one named `.` or
+  `..`; a region or access key with a `/` or a space, an empty secret, a virtual-hosted bucket that is no host name or
+  an endpoint that is an IP; a key that is empty, past S3's 1,024 UTF-8 bytes, or has a `.` or `..` segment (clients
+  rewrite those before sending); a PUT of no bytes; a content type, response override, query parameter or signed
+  header value holding a control character anywhere (checked before trimming, so a leading or trailing line break or
+  tab is refused, never signed away); a signed header name that is not an RFC 7230 token (a space, `:`, `;` or line
+  break in it), or two names that differ only by case.
+- **Secrets stay out.** The package logs nothing. `S3BucketOptions.ToString()` prints `***` for the secret and the
+  endpoint without its user info or query, and `PresignedRequest.ToString()` leaves out the URL's query, so neither the
+  signature nor the credential reaches a log line through them. No refusal's message carries the secret, the key, or
+  the value (or header name) it refused. A presigned URL is a bearer credential until it expires: don't log `Url`.
 - **Signing reads no network** and is thread-safe: one `S3Presigner` per bucket for the process.
 
 ## Stores
@@ -81,6 +87,8 @@ Relay's decision 0022 treats an ignored checksum as possible on some buckets.
   `examplebucket` / `test.txt` GET), through the virtual-hosted `S3Presigner` and through the primitive.
 - Echo of Dreams' R2 upload PUT (`7d8f1790…`), computed there by an independent implementation that reproduces AWS's
   example; another length or type signs differently.
+- A path-style attachment GET of a key with an `é` on Tigris at 14:37:21 (`0bb5c838…`), the URL Echo of Dreams' own
+  signer gives for the same inputs.
 - The whole-second signing moment, the exact `ExpiresAt`, the window's bounds, the scheme and port, the overrides'
   encoding and order, the checksum, every refused input, and that no secret or signature is printed.
 
@@ -97,13 +105,15 @@ from there: this package takes no SDK dependency, not even in its tests.
 | Query order | sorted by the encoded name | sorted by the raw name | EoD's (SigV4's rule; the same order for every name either uses) |
 | An extra `X-Amz-*` parameter | refused, any case | refused only when it collides exactly | EoD's |
 | Virtual-hosted | no (path-style only) | `KeyUri`, `VirtualHostedOrigin`, the DNS-name and no-IP checks | Relay's |
-| Signed header value | trimmed | trimmed | trimmed, each run of spaces signed as one (SigV4's canonical form), a control character refused |
+| Signed header value | trimmed | trimmed | trimmed, byte for byte EoD (inner runs of spaces kept); a control character anywhere refused, checked before trimming |
+| Signed header name | trimmed, lower-cased; a case duplicate silently overwrites | the same | trimmed, lower-cased, an RFC 7230 token; a case duplicate refused |
 | Window | a `TimeSpan` of whole seconds from a whole-second now | an `expiresAt`, rounded up to whole seconds from an unrounded now | EoD's |
 | Clock | `DateTime.UtcNow` | `TimeProvider` | `TimeProvider` |
 | PUT checksum | none | `x-amz-checksum-sha256`, always | optional (`S3PutOptions.ChecksumSha256`) |
 | Headers returned for the client | `Content-Type` | `Content-Type`, `Content-Length`, checksum | `Content-Type` (+ checksum); `Content-Length` is signed and set by the client's stack |
 | Endpoint with a path | dropped silently | dropped silently (a non-http(s) scheme refused) | refused |
 | Key checks | not empty | none | not empty, at most 1,024 bytes, no `.`/`..` segment |
+| Bucket name | not empty | path-style: not empty; virtual-hosted: a host name | not empty, no `/`, not `.` or `..`; virtual-hosted: a host name |
 
 ## Stays out
 
@@ -124,11 +134,12 @@ Each consumer references `AgentKit.Storage` (exact version pin, auditor first) a
   injected `TimeProvider`. `GeneratePresignedUrlAsync` becomes `PresignGet(key, ttl, new S3GetOptions {
   ResponseContentDisposition = … })` or `PresignPut`; `BuildPresignedPut` returns `(put.Url, put.Headers,
   put.ExpiresAt.UtcDateTime)`. `SigningNow` and `ExpirySeconds` go: the package does both. The URLs are byte-for-byte
-  what EoD signs today for every key it makes and every content type without a run of spaces. That is the one
-  deliberate signing change: AWS's canonical form ("convert sequential spaces to a single space", the IAM guide's
-  *Create a signed AWS API request*) signs such a value with one space where EoD signs it as given; whether R2 or
-  Tigris then refuses EoD's form is not verified. An endpoint variable with a path now throws
-  at start instead of being dropped.
+  what EoD signs today, for every input EoD's signer accepted and the package still accepts. What the package
+  refuses that EoD signed: a content type or override with a control character (a leading or trailing line break or
+  tab included), a key with a `.`/`..` segment, and an endpoint variable with a path, which now throws at start instead
+  of being dropped. The staff ticket door (`AdminAPI/.../AdminTicketsEndpoints.cs`, the upload-url handler) checks only
+  that the content type isn't blank, so a control character there now throws out of the ticket issue instead of
+  signing a header the client can't send: check it at the door first and answer 400, or it surfaces as a 500.
 - `BucketTarget` / `BucketConnection` stay: they name EoD's two buckets and their capability flags. `Resolve` can call
   `S3BucketOptions.FromVariables` with an `S3BucketVariables` per target.
 - `SupportAPI/Storage/S3SupportObjectStore.PresignDownloadAsync` still signs through the SDK's `GetPreSignedURL`, the

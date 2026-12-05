@@ -41,9 +41,19 @@ public sealed partial record S3BucketOptions
     /// <summary>Path-style (the default) or virtual-hosted.</summary>
     public S3UrlStyle UrlStyle { get; init; } = S3UrlStyle.Path;
 
-    /// <summary>Never the secret key: a record's generated ToString would print it into any log line or exception that shows this.</summary>
+    /// <summary>
+    /// Never the secret key, nor the endpoint's user info or query (a record's generated ToString would print them into
+    /// any log line or exception that shows this): the endpoint is printed as scheme, host, port and path only.
+    /// </summary>
     public override string ToString() =>
-        $"S3BucketOptions {{ Endpoint = {Endpoint}, Bucket = {Bucket}, Region = {Region}, AccessKeyId = {AccessKeyId}, SecretAccessKey = ***, UrlStyle = {UrlStyle} }}";
+        $"S3BucketOptions {{ Endpoint = {PrintableEndpoint()}, Bucket = {Bucket}, Region = {Region}, AccessKeyId = {AccessKeyId}, SecretAccessKey = ***, UrlStyle = {UrlStyle} }}";
+
+    private string PrintableEndpoint() => Endpoint switch
+    {
+        null => "(unset)",
+        { IsAbsoluteUri: true } e => $"{e.Scheme}://{e.Authority}{e.AbsolutePath}",
+        _ => "(not absolute)",
+    };
 
     /// <summary>
     /// Reads a connection from variables (the process environment in production: <c>Environment.GetEnvironmentVariable</c>).
@@ -83,8 +93,9 @@ public sealed partial record S3BucketOptions
             throw new ArgumentException("The endpoint must not carry user info.", nameof(Endpoint));
         if (Endpoint.AbsolutePath != "/" || Endpoint.Query.Length > 0 || Endpoint.Fragment.Length > 0)
             throw new ArgumentException("The endpoint is an origin only (scheme, host, port): no path, query or fragment.", nameof(Endpoint));
-        if (string.IsNullOrWhiteSpace(Bucket) || Bucket.Contains('/', StringComparison.Ordinal))
-            throw new ArgumentException("The bucket name is empty or holds a '/'.", nameof(Bucket));
+        // "." and ".." would be path segments a client rewrites away (/./key, /../key), so the URL sent isn't the one signed.
+        if (string.IsNullOrWhiteSpace(Bucket) || Bucket.Contains('/', StringComparison.Ordinal) || Bucket is "." or "..")
+            throw new ArgumentException("The bucket name is empty, '.', '..' or holds a '/'.", nameof(Bucket));
         if (string.IsNullOrWhiteSpace(Region) || Region.Contains('/', StringComparison.Ordinal) || Region.Any(char.IsWhiteSpace))
             throw new ArgumentException("The region is empty or holds a '/' or a space.", nameof(Region));
         if (string.IsNullOrWhiteSpace(AccessKeyId) || AccessKeyId.Contains('/', StringComparison.Ordinal) || AccessKeyId.Any(char.IsWhiteSpace))
@@ -213,7 +224,7 @@ public sealed class S3Presigner
             query["response-content-disposition"] = NoControl(disposition, nameof(S3GetOptions.ResponseContentDisposition));
         if (options?.ResponseContentType is { } type)
             query["response-content-type"] = NoControl(type, nameof(S3GetOptions.ResponseContentType));
-        return Presign("GET", key, expiresIn, new Dictionary<string, string>(), query);
+        return Presign("GET", key, expiresIn, null, query);
     }
 
     /// <summary>
@@ -256,6 +267,14 @@ public sealed class S3Presigner
         CheckKey(key);
         var seconds = ExpirySeconds(expiresIn);
         var headers = signedHeaders ?? new Dictionary<string, string>();
+        // A signed header's name and value are checked by the signer (a token; no control character, before trimming).
+        // A query parameter is encoded, but a store reflects S3's response overrides into a header, so neither its name
+        // nor its value may hold a control character either. Messages never echo what was refused.
+        foreach (var (name, value) in query ?? new Dictionary<string, string>())
+        {
+            if (name is null || value is null || name.Any(char.IsControl) || value.Any(char.IsControl))
+                throw new ArgumentException("A query parameter's name or value is missing or holds a control character.", nameof(query));
+        }
 
         // Cut to the whole second: X-Amz-Date carries no fraction, so the URL's real end is that second plus the window.
         var now = _clock.GetUtcNow().UtcDateTime;

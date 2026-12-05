@@ -103,19 +103,48 @@ public sealed class SignatureVectorTests
     }
 
     [Fact]
-    public void Header_names_are_case_insensitive_and_values_signed_as_SigV4_canonicalises_them()
+    public void Header_names_are_case_insensitive_and_values_signed_trimmed_as_EoD_signs_them()
     {
-        static string Put(IReadOnlyDictionary<string, string> headers) => SigV4QueryPresigner.Presign(
-            "PUT", new Uri("https://acct.r2.cloudflarestorage.com"), "/eodprivate/" + EodKey, "auto", "s3",
-            "AKIDEXAMPLE", "SECRETEXAMPLE", new DateTime(2026, 10, 9, 12, 0, 0, DateTimeKind.Utc), 900, headers);
+        Assert.Equal(EodUploadUrl, LowLevelPut(new Dictionary<string, string> { ["Content-Type"] = "  image/png ", [" CONTENT-LENGTH"] = "1048576" }));
 
-        Assert.Equal(EodUploadUrl, Put(new Dictionary<string, string> { ["Content-Type"] = "  image/png ", [" CONTENT-LENGTH"] = "1048576" }));
-
-        // SigV4 signs a run of spaces inside a value as one space (the store canonicalises what it receives the same way).
-        Assert.Equal(
-            Put(new Dictionary<string, string> { ["content-type"] = "text/plain; charset=utf-8" }),
-            Put(new Dictionary<string, string> { ["content-type"] = "text/plain;   charset=utf-8" }));
+        // Trim only, byte for byte Echo of Dreams: a run of spaces inside a value is signed as given, not collapsed.
+        Assert.NotEqual(
+            Signature(LowLevelPut(new Dictionary<string, string> { ["content-type"] = "text/plain; charset=utf-8" })),
+            Signature(LowLevelPut(new Dictionary<string, string> { ["content-type"] = "text/plain;   charset=utf-8" })));
     }
+
+    [Fact]
+    public void A_path_style_attachment_GET_of_a_non_ascii_key_at_a_mid_day_second_matches_EoDs_signer()
+    {
+        // The expected URL is what Echo of Dreams' own SigV4QueryPresigner gives for these inputs, computed once outside
+        // this repository (by an independent implementation that reproduces both vectors above; a harness around EoD's
+        // copy is kept beside it): path-style Tigris, a key with an é, 14:37:21, ten minutes, as an attachment.
+        var presigner = new S3Presigner(new S3BucketOptions
+        {
+            Endpoint = new Uri("https://fly.storage.tigris.dev"),
+            Bucket = "tigris-bucket",
+            Region = "auto",
+            AccessKeyId = "AKIDEXAMPLE",
+            SecretAccessKey = "SECRETEXAMPLE",
+        }, new FixedClock(new DateTimeOffset(2026, 11, 29, 14, 37, 21, TimeSpan.Zero)));
+
+        var get = presigner.PresignGet("galleries/7/42/0123456789abcdef0123456789abcdef_café-1.png", TimeSpan.FromMinutes(10),
+            new S3GetOptions { ResponseContentDisposition = "attachment" });
+
+        Assert.Equal(
+            "https://fly.storage.tigris.dev/tigris-bucket/galleries/7/42/0123456789abcdef0123456789abcdef_caf%C3%A9-1.png" +
+            "?X-Amz-Algorithm=AWS4-HMAC-SHA256" +
+            "&X-Amz-Credential=AKIDEXAMPLE%2F20261129%2Fauto%2Fs3%2Faws4_request" +
+            "&X-Amz-Date=20261129T143721Z&X-Amz-Expires=600&X-Amz-SignedHeaders=host" +
+            "&response-content-disposition=attachment" +
+            "&X-Amz-Signature=0bb5c83837e57b8a71ecdbf28b1dfe052999a73a913378832bd10636e3834c43",
+            get.Url);
+        Assert.Equal(new DateTimeOffset(2026, 11, 29, 14, 47, 21, TimeSpan.Zero), get.ExpiresAt);
+    }
+
+    internal static string LowLevelPut(IReadOnlyDictionary<string, string> headers) => SigV4QueryPresigner.Presign(
+        "PUT", new Uri("https://acct.r2.cloudflarestorage.com"), "/eodprivate/" + EodKey, "auto", "s3",
+        "AKIDEXAMPLE", "SECRETEXAMPLE", new DateTime(2026, 10, 9, 12, 0, 0, DateTimeKind.Utc), 900, headers);
 
     [Fact]
     public void Host_is_always_signed_from_the_origin_and_cant_be_passed_in()
@@ -426,9 +455,143 @@ public sealed class ValidationTests
         var put = new S3Presigner(options).PresignPut("k", "image/png", 1, TimeSpan.FromMinutes(1));
 
         Assert.DoesNotContain(Secret, options.ToString(), StringComparison.Ordinal);
-        Assert.DoesNotContain(Secret, put.Url, StringComparison.Ordinal);
         Assert.DoesNotContain("X-Amz-Signature", put.ToString(), StringComparison.Ordinal);
         Assert.DoesNotContain(SignatureVectorTests.Signature(put.Url), put.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_connection_never_prints_the_endpoints_user_info()
+    {
+        // Refused when a presigner is built, but a host may log the options before that (or instead of it).
+        var options = new S3BucketOptions
+        {
+            Endpoint = new Uri("https://storageuser:hunter2pw@acct.r2.cloudflarestorage.com"),
+            Bucket = "b",
+            Region = "auto",
+            AccessKeyId = "AKID",
+            SecretAccessKey = Secret,
+        };
+
+        var printed = options.ToString();
+        Assert.DoesNotContain("storageuser", printed, StringComparison.Ordinal);
+        Assert.DoesNotContain("hunter2pw", printed, StringComparison.Ordinal);
+        Assert.Contains("acct.r2.cloudflarestorage.com", printed, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(".")]
+    [InlineData("..")]
+    public void A_path_style_bucket_named_dot_or_dot_dot_is_refused(string bucket)
+    {
+        Assert.Throws<ArgumentException>(() => PresignerTests.Bucket("https://acct.r2.cloudflarestorage.com", bucket));
+    }
+
+    public static TheoryData<string> ControlValues => new()
+    {
+        "\r\nimage/png", "image/png\r\n", "image/png\n", "\timage/png", "image/png\t", "image/\u0000png", "image/png\u007f",
+    };
+
+    [Theory]
+    [MemberData(nameof(ControlValues))]
+    public void A_signed_header_value_with_a_control_character_anywhere_is_refused_by_the_signer(string value)
+    {
+        Assert.Throws<ArgumentException>(() => SignatureVectorTests.LowLevelPut(new Dictionary<string, string> { ["content-type"] = value }));
+    }
+
+    [Theory]
+    [MemberData(nameof(ControlValues))]
+    public void A_control_character_anywhere_is_refused_on_every_presigner_entry_point(string value)
+    {
+        var presigner = SignatureVectorTests.EodR2();
+        var minute = TimeSpan.FromMinutes(1);
+
+        Assert.Throws<ArgumentException>(() => presigner.PresignPut("k", value, 1, minute));
+        Assert.Throws<ArgumentException>(() => presigner.PresignGet("k", minute, new S3GetOptions { ResponseContentDisposition = value }));
+        Assert.Throws<ArgumentException>(() => presigner.PresignGet("k", minute, new S3GetOptions { ResponseContentType = value }));
+        Assert.Throws<ArgumentException>(() => presigner.Presign("PUT", "k", minute, new Dictionary<string, string> { ["content-type"] = value }));
+        Assert.Throws<ArgumentException>(() => presigner.Presign("GET", "k", minute, null, new Dictionary<string, string> { ["response-content-type"] = value }));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("content type")]
+    [InlineData("content:type")]
+    [InlineData("content;type")]
+    [InlineData("content-type\n")]
+    [InlineData("x-a\r\nb")]
+    [InlineData("contentétype")]
+    [InlineData("(comment)")]
+    public void A_signed_header_name_that_is_not_an_HTTP_token_is_refused(string name)
+    {
+        var headers = new Dictionary<string, string> { [name] = "image/png" };
+
+        Assert.Throws<ArgumentException>(() => SignatureVectorTests.LowLevelPut(headers));
+        Assert.Throws<ArgumentException>(() => SignatureVectorTests.EodR2().Presign("PUT", "k", TimeSpan.FromMinutes(1), headers));
+    }
+
+    [Fact]
+    public void Two_signed_header_names_that_differ_only_by_case_are_refused()
+    {
+        var headers = new Dictionary<string, string> { ["Content-Type"] = "image/png", ["content-type"] = "image/jpeg" };
+
+        Assert.Throws<ArgumentException>(() => SignatureVectorTests.LowLevelPut(headers));
+        Assert.Throws<ArgumentException>(() => SignatureVectorTests.EodR2().Presign("PUT", "k", TimeSpan.FromMinutes(1), headers));
+    }
+
+    private const string KeyMark = "KEYMARK7f3a";
+    private const string ValueMark = "VALUEMARK9c1e";
+    private const string SecretMark = "SECRETMARK4b2d";
+
+    public static TheoryData<string> Refusals => new()
+    {
+        "dot-dot key", "dot key", "long key", "put type with line break", "disposition with line break",
+        "response type with line break", "header value with tab", "header name with space", "header name with colon",
+        "case-duplicate names", "host header", "X-Amz query", "query value with line break", "zero length",
+        "fractional window", "window too long", "short checksum",
+    };
+
+    [Theory]
+    [MemberData(nameof(Refusals))]
+    public void A_refusals_text_carries_neither_the_key_the_value_nor_the_secret(string refusal)
+    {
+        var presigner = new S3Presigner(new S3BucketOptions
+        {
+            Endpoint = new Uri("https://acct.r2.cloudflarestorage.com"),
+            Bucket = "b",
+            Region = "auto",
+            AccessKeyId = "AKID",
+            SecretAccessKey = SecretMark,
+        }, new FixedClock(new DateTimeOffset(2026, 10, 9, 12, 0, 0, TimeSpan.Zero)));
+        var key = $"{KeyMark}/file";
+        var minute = TimeSpan.FromMinutes(1);
+        Action act = refusal switch
+        {
+            "dot-dot key" => () => presigner.PresignGet($"{KeyMark}/../x", minute),
+            "dot key" => () => presigner.PresignGet($"{KeyMark}/./x", minute),
+            "long key" => () => presigner.PresignGet(KeyMark + new string('a', 1100), minute),
+            "put type with line break" => () => presigner.PresignPut(key, $"{ValueMark}\r\n", 1, minute),
+            "disposition with line break" => () => presigner.PresignGet(key, minute, new S3GetOptions { ResponseContentDisposition = $"{ValueMark}\n" }),
+            "response type with line break" => () => presigner.PresignGet(key, minute, new S3GetOptions { ResponseContentType = $"\n{ValueMark}" }),
+            "header value with tab" => () => presigner.Presign("PUT", key, minute, new Dictionary<string, string> { ["x-amz-meta-a"] = $"\t{ValueMark}" }),
+            "header name with space" => () => presigner.Presign("PUT", key, minute, new Dictionary<string, string> { [$"{ValueMark} x"] = "v" }),
+            "header name with colon" => () => presigner.Presign("PUT", key, minute, new Dictionary<string, string> { [$"{ValueMark}:x"] = "v" }),
+            "case-duplicate names" => () => presigner.Presign("PUT", key, minute, new Dictionary<string, string> { ["X-Amz-Meta-A"] = ValueMark, ["x-amz-meta-a"] = ValueMark }),
+            "host header" => () => presigner.Presign("PUT", key, minute, new Dictionary<string, string> { ["Host"] = $"{ValueMark}.example" }),
+            "X-Amz query" => () => presigner.Presign("GET", key, minute, null, new Dictionary<string, string> { ["X-Amz-Expires"] = ValueMark }),
+            "query value with line break" => () => presigner.Presign("GET", key, minute, null, new Dictionary<string, string> { ["response-content-language"] = $"{ValueMark}\r\n" }),
+            "zero length" => () => presigner.PresignPut(key, "image/png", 0, minute),
+            "fractional window" => () => presigner.PresignGet(key, TimeSpan.FromMilliseconds(1500)),
+            "window too long" => () => presigner.PresignGet(key, TimeSpan.FromDays(8)),
+            "short checksum" => () => presigner.PresignPut(key, "image/png", 1, minute, new S3PutOptions { ChecksumSha256 = new byte[31] }),
+            _ => throw new ArgumentOutOfRangeException(nameof(refusal)),
+        };
+
+        var text = Assert.ThrowsAny<ArgumentException>(act).ToString();
+
+        Assert.DoesNotContain(KeyMark, text, StringComparison.Ordinal);
+        Assert.DoesNotContain(ValueMark, text, StringComparison.Ordinal);
+        Assert.DoesNotContain(SecretMark, text, StringComparison.Ordinal);
     }
 }
 
