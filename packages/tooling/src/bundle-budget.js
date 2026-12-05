@@ -14,58 +14,126 @@ import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from '
 import { dirname, extname, join, relative, resolve } from 'node:path';
 import { gzipSync } from 'node:zlib';
 
-/** An opening tag; a `>` inside a quoted value doesn't end it. */
-const openTag = (name) => new RegExp(`<${name}\\b(?:[^>"']|"[^"]*"|'[^']*')*>`, 'gi');
+/** Elements whose content is text, not markup: a `<` or `<!--` inside them starts no tag and no comment. */
+const RAW_TEXT = new Set(['script', 'style', 'title', 'textarea']);
+const TAG_NAME = /<([a-z][^\s/>]*)/iy;
+const TAG_END = /[\s/]*>/y;
+const ATTRIBUTE = /[\s/]*([^\s"'>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/y;
 
 /**
- * An opening tag's attributes as HTML reads them: names lowercased, the first of a repeated name wins, the value
- * double-quoted, single-quoted or unquoted, and an attribute without a value is ''.
- * @param {string} tag
- * @returns {Map<string, string>}
+ * One start tag at `start` (which holds `<`), read as HTML reads it: names lowercased, the first of a repeated name
+ * wins, values double-quoted, single-quoted or unquoted, an attribute without a value ''. Null when the tag can't be
+ * read (an unclosed quote, a stray quote in an unquoted value, no `>`): the caller fails loudly rather than guess.
+ * @param {string} source
+ * @param {number} start
+ * @returns {{ name: string, attrs: Map<string, string>, end: number } | null}
  */
-function attributes(tag) {
+function readStartTag(source, start) {
+  TAG_NAME.lastIndex = start;
+  const head = TAG_NAME.exec(source);
+  if (!head) return null;
   const attrs = new Map();
-  const body = tag.replace(/^<[^\s>/]+/, '').replace(/>$/, '');
-  for (const m of body.matchAll(/([^\s"'>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g)) {
+  let i = TAG_NAME.lastIndex;
+  for (;;) {
+    TAG_END.lastIndex = i;
+    if (TAG_END.test(source)) return { name: head[1].toLowerCase(), attrs, end: TAG_END.lastIndex };
+    ATTRIBUTE.lastIndex = i;
+    const m = ATTRIBUTE.exec(source);
+    if (!m) return null;
+    i = ATTRIBUTE.lastIndex;
+    // An attribute ends at whitespace, `/` or `>`; anything else (`title=Don't`) is a tag that can't be read.
+    if (i >= source.length || !/[\s/>]/.test(source[i])) return null;
     const name = m[1].toLowerCase();
     if (!attrs.has(name)) attrs.set(name, (m[2] ?? m[3] ?? m[4] ?? '').trim());
   }
-  return attrs;
 }
 
 /**
+ * The start tags of an HTML document, in order. Comments are skipped (`<!-->` and `<!--->` are empty ones), and so is
+ * the content of script, style, title and textarea, so a `"<!--"` in a script hides nothing after it.
+ * @param {string} html
+ */
+function* startTags(html) {
+  const lower = html.toLowerCase();
+  let i = 0;
+  while ((i = html.indexOf('<', i)) !== -1) {
+    if (html.startsWith('<!--', i)) {
+      if (html.startsWith('<!-->', i)) i += 5;
+      else if (html.startsWith('<!--->', i)) i += 6;
+      else {
+        const close = html.indexOf('-->', i + 4);
+        i = close === -1 ? html.length : close + 3;
+      }
+      continue;
+    }
+    if (html[i + 1] === '/' || html[i + 1] === '!' || html[i + 1] === '?') {
+      // An end tag, a doctype or a processing instruction: no attributes worth reading.
+      const close = html.indexOf('>', i);
+      i = close === -1 ? html.length : close + 1;
+      continue;
+    }
+    if (!/[a-z]/i.test(html[i + 1] ?? '')) {
+      i += 1;
+      continue;
+    }
+    const tag = readStartTag(html, i);
+    if (!tag) {
+      const name = /^<([a-z][^\s/>]*)/i.exec(html.slice(i))?.[1] ?? '?';
+      throw new Error(`bundle-budget: index.html has a <${name}> tag that can't be read (an unclosed or stray quote?): ${html.slice(i, i + 120)}`);
+    }
+    yield { ...tag, text: html.slice(i, tag.end) };
+    i = tag.end;
+    if (RAW_TEXT.has(tag.name)) {
+      const close = lower.indexOf(`</${tag.name}`, i);
+      i = close === -1 ? html.length : close;
+    }
+  }
+}
+
+/** An address on another host: `https:`, `http:` or protocol-relative `//host/…`. */
+const isExternal = (address) => /^(?:https?:)?\/\//i.test(address);
+
+/**
  * The eager asset list from a built index.html. Attribute order and quoting don't matter. An index.html without a
- * `<script type="module" src>` entry is an error, and so is a module script, a `modulepreload` or a stylesheet whose
- * address can't be read: a measurement that silently shrinks would pass forever. An inline module script (no `src`)
- * is not an entry, and a commented-out tag is not read.
+ * `<script type="module" src>` entry is an error, and so is any tag that can't be read, a module script whose `src` is
+ * empty, and a `modulepreload` or stylesheet whose `href` is: a measurement that silently shrinks would pass forever.
+ * An inline module script (no `src`) is not an entry; commented-out tags are not read; external addresses
+ * (`https:`, `//host`) are not measured.
  * @param {string} html
  * @returns {string[]} hrefs as written
  */
 export function eagerAssetsFromHtml(html) {
-  const assets = [];
+  const scripts = [];
+  const links = [];
   let sawEntry = false;
-  const source = html.replace(/<!--[\s\S]*?-->/g, '');
-  for (const match of source.matchAll(openTag('script'))) {
-    const attrs = attributes(match[0]);
-    if (attrs.get('type')?.toLowerCase() !== 'module' || !attrs.has('src')) continue;
-    const src = attrs.get('src');
-    if (!src) throw new Error(`bundle-budget: index.html has a module script whose src can't be read: ${match[0]}`);
-    sawEntry = true;
-    if (!/^https?:/i.test(src)) assets.push(src);
+  let sawInlineModule = false;
+  for (const tag of startTags(html)) {
+    if (tag.name === 'script') {
+      if (tag.attrs.get('type')?.toLowerCase() !== 'module') continue;
+      if (!tag.attrs.has('src')) {
+        sawInlineModule = true;
+        continue;
+      }
+      const src = tag.attrs.get('src');
+      if (!src) throw new Error(`bundle-budget: index.html has a module script whose src can't be read: ${tag.text}`);
+      sawEntry = true;
+      if (!isExternal(src)) scripts.push(src);
+    } else if (tag.name === 'link') {
+      const rel = tag.attrs.get('rel')?.toLowerCase();
+      if (rel !== 'modulepreload' && rel !== 'stylesheet') continue;
+      const href = tag.attrs.get('href');
+      if (!href) throw new Error(`bundle-budget: index.html has a ${rel} link whose href can't be read: ${tag.text}`);
+      if (!isExternal(href)) links.push(href);
+    }
   }
   if (!sawEntry) {
-    throw new Error('bundle-budget: index.html contains no <script type="module"> entry. Did the build run?');
+    throw new Error(
+      sawInlineModule
+        ? 'bundle-budget: index.html has only inline <script type="module"> blocks, no module entry with a src: there is nothing to measure.'
+        : 'bundle-budget: index.html contains no <script type="module"> entry. Did the build run?',
+    );
   }
-  for (const match of source.matchAll(openTag('link'))) {
-    const attrs = attributes(match[0]);
-    const rel = attrs.get('rel')?.toLowerCase();
-    if (rel !== 'modulepreload' && rel !== 'stylesheet') continue;
-    const href = attrs.get('href');
-    if (!href) throw new Error(`bundle-budget: index.html has a ${rel} link whose href can't be read: ${match[0]}`);
-    if (/^https?:/i.test(href)) continue;
-    assets.push(href);
-  }
-  return [...new Set(assets)];
+  return [...new Set([...scripts, ...links])];
 }
 
 const fileName = (p) => p.slice(p.lastIndexOf('/') + 1);

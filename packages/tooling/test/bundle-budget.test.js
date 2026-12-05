@@ -83,8 +83,79 @@ test('a module script or an eager link whose address cannot be read is an error,
   assert.throws(() => eagerAssetsFromHtml('<script type="module" src="/a.js"></script><link rel="stylesheet" href>'), /href can't be read/);
   assert.throws(() => eagerAssetsFromHtml('<script type="module" src="/a.js"></script><link rel=modulepreload>'), /href can't be read/);
   // An inline module script (a build plugin's) is not the entry: alone, there is no entry to measure.
-  assert.throws(() => eagerAssetsFromHtml('<script type="module">import("/a.js")</script>'), /no <script type="module"> entry/);
+  assert.throws(() => eagerAssetsFromHtml('<script type="module">import("/a.js")</script>'), /only inline <script type="module"> blocks/);
   assert.deepEqual(eagerAssetsFromHtml('<script type="module">self.x=1</script><script type="module" src="/a.js"></script>'), ['/a.js']);
+});
+
+test('a tag that cannot be read is an error, never a tag silently skipped', () => {
+  // HTML reads title=Don't as a value with a stray quote; guessing where the tag ends could hide the entry.
+  assert.throws(
+    () => eagerAssetsFromHtml('<script type="module" src="/a.js"></script><link rel=stylesheet title=Don\'t href=/b.css>'),
+    /<link> tag that can't be read/,
+  );
+  assert.throws(() => eagerAssetsFromHtml('<script type="module" title="open src="/a.js"></script>'), /<script> tag that can't be read/);
+  assert.throws(() => eagerAssetsFromHtml('<meta content=Don\'t><script type="module" src="/a.js"></script>'), /<meta> tag that can't be read/);
+});
+
+test('a "<!--" inside a script is text: the tags after it are still read', () => {
+  const html = '<script type="module" src="/a.js"></script><script>var x="<!--";</script><link rel="stylesheet" href="/b.css">';
+  assert.deepEqual(eagerAssetsFromHtml(html), ['/a.js', '/b.css']);
+  const titled = '<title>a <!-- b</title><script type="module" src="/a.js"></script>';
+  assert.deepEqual(eagerAssetsFromHtml(titled), ['/a.js']);
+});
+
+test('<!--> and <!---> are empty comments: the entry after them is found', () => {
+  assert.deepEqual(eagerAssetsFromHtml('<!--><script type="module" src="/a.js"></script><!-- x -->'), ['/a.js']);
+  assert.deepEqual(eagerAssetsFromHtml('<!---><script type="module" src="/a.js"></script>'), ['/a.js']);
+});
+
+test('a protocol-relative address is external, like https:', () => {
+  const html =
+    '<script type="module" src="/a.js"></script><link rel="stylesheet" href="//fonts.googleapis.com/x.css">' +
+    '<script type="module" src="//cdn.example.com/y.js"></script>';
+  assert.deepEqual(eagerAssetsFromHtml(html), ['/a.js']);
+});
+
+test('a real Vite index.html (Echo of Dreams admin console) gives its entry, preloads and stylesheets', () => {
+  // Copied from EchoOfDreams/adminConsole/dist/index.html: font preloads and the icon are not eager assets.
+  const html = `<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <link rel="preload" as="font" type="font/woff2" crossorigin href="/assets/quicksand-latin-Buj9m_3d.woff2">
+    <link rel="preload" as="font" type="font/woff2" crossorigin href="/assets/cormorant-garamond-latin-CUoBjw-S.woff2" media="(min-width: 768px)">
+
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/png" href="/assets/favicon-WIPYYMVa.png" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Echo of Dreams - Admin Console</title>
+    <script type="module" crossorigin src="/assets/index-gSGR5603.js"></script>
+    <link rel="modulepreload" crossorigin href="/assets/jsx-runtime-CgGfzBDl.js">
+    <link rel="modulepreload" crossorigin href="/assets/Button-B2q8kpM9.js">
+    <link rel="modulepreload" crossorigin href="/assets/products-hyO1UDNf.js">
+    <link rel="modulepreload" crossorigin href="/assets/useLatestRef-vEaOkyBK.js">
+    <link rel="modulepreload" crossorigin href="/assets/galleryImageUrl-DwAFFtD4.js">
+    <link rel="modulepreload" crossorigin href="/assets/chunkLoadError-CXI3a-9m.js">
+    <link rel="modulepreload" crossorigin href="/assets/dirtyForms-Da57Wz-Q.js">
+    <link rel="stylesheet" crossorigin href="/assets/Button-KH3RgV4W.css">
+    <link rel="stylesheet" crossorigin href="/assets/index-BbgJitJ3.css">
+  </head>
+  <body>
+    <div id="root"></div>
+  </body>
+</html>
+`;
+  assert.deepEqual(eagerAssetsFromHtml(html), [
+    '/assets/index-gSGR5603.js',
+    '/assets/jsx-runtime-CgGfzBDl.js',
+    '/assets/Button-B2q8kpM9.js',
+    '/assets/products-hyO1UDNf.js',
+    '/assets/useLatestRef-vEaOkyBK.js',
+    '/assets/galleryImageUrl-DwAFFtD4.js',
+    '/assets/chunkLoadError-CXI3a-9m.js',
+    '/assets/dirtyForms-Da57Wz-Q.js',
+    '/assets/Button-KH3RgV4W.css',
+    '/assets/index-BbgJitJ3.css',
+  ]);
 });
 
 test('a measurement splits the build into eager and lazy, and leaves out what the host excludes', () => {

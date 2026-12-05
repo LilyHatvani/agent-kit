@@ -21,9 +21,11 @@ Per package, newest first. Versions are `0.1.<CI run number>`; an entry names th
 - **Fixed:** `bundle-budget` read only quoted attributes, so `<script type="module" src=/assets/index-abc.js>` (an
   unquoted `src`, `type`, `rel` or `href`) left the entry out of the eager payload and measured it as a lazy chunk: the
   initial-size budget passed while the real payload was over it. index.html's tags are now read the way HTML reads
-  them (double-quoted, single-quoted or unquoted values, by exact attribute name, comments skipped), and a module script
-  whose `src` is empty, or a `modulepreload` or stylesheet whose `href` is, is an error. An inline module script is not
-  an entry.
+  them (double-quoted, single-quoted or unquoted values, by exact attribute name; comments skipped, but a `<!--` inside
+  a script, style, title or textarea is text; `<!-->` and `<!--->` are empty comments). A tag that can't be read (an
+  unclosed or stray quote, as in `title=Don't`) is an error, and so is a module script whose `src` is empty or a
+  `modulepreload` or stylesheet whose `href` is. An inline module script is not an entry, and a page with only inline
+  ones says so. A protocol-relative `//host/…` address is external, like `https:`, and not measured.
 
 ## @dream-agent-kit/tokens (npm)
 
