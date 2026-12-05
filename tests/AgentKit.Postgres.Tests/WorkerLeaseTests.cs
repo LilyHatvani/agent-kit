@@ -53,7 +53,7 @@ public sealed class WorkerLeaseTests : TestDatabase
     [Fact]
     public async Task An_abandoned_lease_runs_out_and_the_next_claim_takes_over_the_same_window()
     {
-        var shortLease = LeaseOnly with { Lease = TimeSpan.FromSeconds(1) };
+        var shortLease = LeaseOnly with { Lease = TimeSpan.FromSeconds(2) };
         await Leases.FinishAsync("rules", (await Leases.ClaimAsync("rules", shortLease, Ct)).ClaimId!.Value, Ct);
         var mark = await CursorAt("rules");
 
@@ -62,7 +62,7 @@ public sealed class WorkerLeaseTests : TestDatabase
         Assert.True(dead.Won);
         Assert.Equal(LeaseStatus.Held, (await Leases.ClaimAsync("rules", shortLease, Ct)).Status);
 
-        await Task.Delay(TimeSpan.FromMilliseconds(1300), Ct);
+        await Task.Delay(TimeSpan.FromMilliseconds(2300), Ct);
         var takeover = await Leases.ClaimAsync("rules", LeaseOnly, Ct); // a full lease: the asserts below run inside it
         Assert.Equal(LeaseStatus.Claimed, takeover.Status);
         Assert.Equal(mark, takeover.WindowFrom);             // the dead claim's window was never spent
@@ -95,7 +95,7 @@ public sealed class WorkerLeaseTests : TestDatabase
     }
 
     [Fact]
-    public async Task A_window_ends_before_the_oldest_open_transaction_so_a_late_commit_is_never_skipped()
+    public async Task A_transaction_open_since_before_the_mark_holds_every_window_back_until_it_ends()
     {
         await Leases.FinishAsync("rules", (await Leases.ClaimAsync("rules", LeaseOnly, Ct)).ClaimId!.Value, Ct);
 
@@ -125,20 +125,33 @@ public sealed class WorkerLeaseTests : TestDatabase
     }
 
     [Fact]
-    public async Task A_window_held_by_a_transaction_that_started_after_the_mark_ends_just_before_it()
+    public async Task A_row_committed_late_is_read_by_the_next_window_never_skipped()
     {
+        await Exec("CREATE TABLE item (id int PRIMARY KEY, at timestamptz NOT NULL DEFAULT now())");
         await Leases.FinishAsync("poster", (await Leases.ClaimAsync("poster", ct: Ct)).ClaimId!.Value, Ct);
         await Task.Delay(TimeSpan.FromMilliseconds(1100), Ct);
 
+        // A writer dates its row by its transaction's start, then takes its time to commit.
         await using var writer = await OpenAsync();
         await using var tx = await writer.BeginTransactionAsync(Ct);
-        DateTime writerStart;
-        await using (var cmd = new NpgsqlCommand("SELECT now()", writer, tx)) writerStart = (DateTime)(await cmd.ExecuteScalarAsync(Ct))!;
+        DateTime stamped;
+        await using (var cmd = new NpgsqlCommand("INSERT INTO item (id) VALUES (1) RETURNING at", writer, tx))
+            stamped = (DateTime)(await cmd.ExecuteScalarAsync(Ct))!;
+        var at = new DateTimeOffset(stamped, TimeSpan.Zero);
         await Task.Delay(TimeSpan.FromMilliseconds(1100), Ct);
 
-        var claim = await Leases.ClaimAsync("poster", ct: Ct);
-        Assert.Equal(LeaseStatus.Claimed, claim.Status);
-        Assert.True(claim.WindowTo!.Value < new DateTimeOffset(writerStart, TimeSpan.Zero));
-        await tx.RollbackAsync(Ct);
+        // The window read now ends before the open transaction began, so the uncommitted row is not in it.
+        var early = await Leases.ClaimAsync("poster", ct: Ct);
+        Assert.Equal(LeaseStatus.Claimed, early.Status);
+        Assert.True(early.WindowTo!.Value < at);
+        Assert.True(await Leases.FinishAsync("poster", early.ClaimId!.Value, Ct));
+
+        await tx.CommitAsync(Ct);
+        await Task.Delay(TimeSpan.FromMilliseconds(1100), Ct);
+
+        // The next window covers the row's timestamp: it is read once, by this window.
+        var late = await Leases.ClaimAsync("poster", ct: Ct);
+        Assert.Equal(LeaseStatus.Claimed, late.Status);
+        Assert.True(late.WindowFrom!.Value < at && at <= late.WindowTo!.Value);
     }
 }

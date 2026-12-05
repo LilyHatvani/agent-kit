@@ -12,7 +12,11 @@ public sealed record MigrationScript(string Name, string Sql)
 {
     /// <summary>
     /// The scripts embedded in <paramref name="assembly"/> whose resource names start with <paramref name="prefix"/>, each
-    /// named by the rest of its resource name, in ordinal order of that name (so zero-pad the numbers).
+    /// named by the rest of its resource name, in ordinal order of that name (so zero-pad the numbers). Give the scripts
+    /// a logical name in the project, e.g. <c>&lt;EmbeddedResource Include="Migrations\*.sql"
+    /// LogicalName="migrations/%(Filename)%(Extension)" /&gt;</c>: by default .NET names them
+    /// <c>RootNamespace.Folder.File.sql</c>. Throws when no resource matches, so a wrong prefix never reads as
+    /// "nothing to apply".
     /// </summary>
     public static IReadOnlyList<MigrationScript> FromEmbeddedResources(Assembly assembly, string prefix)
     {
@@ -27,6 +31,8 @@ public sealed record MigrationScript(string Name, string Sql)
             using var reader = new StreamReader(stream);
             scripts.Add(new MigrationScript(resource[prefix.Length..], reader.ReadToEnd()));
         }
+        if (scripts.Count == 0)
+            throw new ArgumentException($"No embedded resource of {assembly.GetName().Name} starts with \"{prefix}\".", nameof(prefix));
         return scripts;
     }
 }
@@ -55,6 +61,14 @@ public sealed record MigratorOptions
     /// so a retry starts clean). Zero (the default): the first timeout fails the run.
     /// </summary>
     public TimeSpan LockRetryFor { get; init; } = TimeSpan.Zero;
+
+    /// <summary>
+    /// The longest any one command may run: the wait for the advisory lock, a script, <see cref="AfterScripts"/>'
+    /// commands. Null (the default): no bound, whatever the connection string says, since a deploy behind another
+    /// process's long migration, or a long backfill, must not fail part way. A host that wants its start to give up
+    /// sets it.
+    /// </summary>
+    public TimeSpan? CommandTimeout { get; init; }
 
     /// <summary>
     /// Runs after the scripts on every start, on the migrator's connection while it still holds the lock: grants, a role
@@ -117,9 +131,16 @@ public static class Migrator
         if (list.Any(s => string.IsNullOrWhiteSpace(s.Name))) throw new ArgumentException("A script has no name.", nameof(scripts));
         if (options.LockTimeout is { } lt && lt < TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(options), "LockTimeout is negative.");
         ArgumentOutOfRangeException.ThrowIfLessThan(options.LockRetryFor, TimeSpan.Zero, nameof(options));
+        if (options.CommandTimeout is { } ctl && ctl <= TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(options), "CommandTimeout is null or positive.");
 
         var table = Identifier.QuoteTable(options.Table);
-        var direct = new NpgsqlConnectionStringBuilder(connectionString) { Pooling = false }.ConnectionString;
+        // No command timeout by default: Npgsql's 30 s would end the wait for another process's migrations, and any
+        // script longer than that, part way.
+        var direct = new NpgsqlConnectionStringBuilder(connectionString)
+        {
+            Pooling = false,
+            CommandTimeout = options.CommandTimeout is { } limit ? (int)Math.Ceiling(limit.TotalSeconds) : 0,
+        }.ConnectionString;
         await using var conn = new NpgsqlConnection(direct);
         await conn.OpenAsync(ct).ConfigureAwait(false);
         await ExecAsync(conn, null, $"SELECT pg_advisory_lock({options.LockKey.ToString(CultureInfo.InvariantCulture)})", ct).ConfigureAwait(false);
@@ -187,6 +208,12 @@ public static class Migrator
             catch (PostgresException e)
             {
                 throw new MigrationFailedException(script.Name, $"Migration {script.Name} failed ({e.SqlState}): {e.MessageText}", e);
+            }
+            catch (NpgsqlException e)
+            {
+                // A timeout or a lost connection: the script is applied and recorded whole or not at all (a lost answer to
+                // the COMMIT itself may have committed it; the next start then finds it recorded).
+                throw new MigrationFailedException(script.Name, $"Migration {script.Name} failed: {e.Message}", e);
             }
         }
     }

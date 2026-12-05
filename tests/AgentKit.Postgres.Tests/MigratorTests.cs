@@ -104,6 +104,32 @@ public sealed class MigratorTests : TestDatabase
     }
 
     [Fact]
+    public async Task A_script_longer_than_the_connection_strings_command_timeout_still_completes()
+    {
+        var shortTimeout = new NpgsqlConnectionStringBuilder(Cs) { CommandTimeout = 1 }.ConnectionString;
+        var result = await Migrator.RunAsync(shortTimeout, [S("0001_slow.sql", "SELECT pg_sleep(2); CREATE TABLE slow (id int)")], ct: Ct);
+        Assert.Equal(["0001_slow.sql"], result.Applied);
+        Assert.True(await TableExists("slow"));
+    }
+
+    [Fact]
+    public async Task A_failing_after_scripts_step_gives_the_lock_back_for_the_next_start()
+    {
+        MigrationScript[] scripts = [S("0001_a.sql", "CREATE TABLE a (id int)")];
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Migrator.RunAsync(Cs, scripts,
+            new MigratorOptions { AfterScripts = (_, _) => throw new InvalidOperationException("grant failed") }, Ct));
+
+        var next = await Migrator.RunAsync(Cs, scripts, ct: Ct).WaitAsync(TimeSpan.FromSeconds(30), Ct);
+        Assert.Equal(1, next.AlreadyApplied);
+    }
+
+    [Fact]
+    public void Embedded_scripts_under_a_prefix_nothing_matches_are_refused_rather_than_read_as_none()
+    {
+        Assert.Throws<ArgumentException>(() => MigrationScript.FromEmbeddedResources(typeof(MigratorTests).Assembly, "migrations/"));
+    }
+
+    [Fact]
     public async Task Two_scripts_with_one_name_are_refused_before_anything_runs()
     {
         await Assert.ThrowsAsync<ArgumentException>(() =>

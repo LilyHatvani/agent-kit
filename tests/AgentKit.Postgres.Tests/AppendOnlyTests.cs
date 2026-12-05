@@ -78,6 +78,27 @@ public sealed class AppendOnlyTests : TestDatabase
     }
 
     [Fact]
+    public async Task A_table_in_another_schema_is_guarded_the_same_way()
+    {
+        await Exec("""
+            CREATE SCHEMA audit;
+            CREATE TABLE audit.event (id int PRIMARY KEY, author_id int REFERENCES author (id) ON DELETE SET NULL, body text);
+            INSERT INTO audit.event VALUES (1, 2, 'kept');
+            """);
+        await Exec(AppendOnly.GuardSql("audit.event", "author_id"));
+
+        await Refused("UPDATE audit.event SET body = 'x'");
+        await Refused("DELETE FROM audit.event");
+        await Refused("TRUNCATE audit.event");
+        await Refused("UPDATE audit.event SET author_id = NULL");
+
+        // Author 2 goes: both tables' pointers to it are cleared, and nothing else.
+        await Exec("DELETE FROM author WHERE id = 2");
+        Assert.True(await Scalar<bool>("SELECT author_id IS NULL AND body = 'kept' FROM audit.event WHERE id = 1"));
+        Assert.True(await Scalar<bool>("SELECT author_id IS NULL AND body = 'second' FROM public.event WHERE id = 2"));
+    }
+
+    [Fact]
     public async Task A_guard_naming_a_column_the_table_does_not_have_refuses_rather_than_ignoring_it()
     {
         await Exec(AppendOnly.GuardSql("plain_log", "no_such_column"));

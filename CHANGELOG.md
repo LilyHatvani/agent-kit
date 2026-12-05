@@ -17,7 +17,8 @@ Per package, newest first. Versions are `0.1.<CI run number>`; an entry names th
     zero). `FinishAsync` moves the mark, `ReleaseAsync` leaves it; both answer false once the claim lost its lease.
   - `Migrator.RunAsync`: each `MigrationScript` once, in its own transaction with the `schema_migrations` row that
     records it, under a session advisory lock on an unpooled connection; `LockTimeout` per attempt, `LockRetryFor` to
-    retry a script that timed out on a lock, `AfterScripts` for grants and seeds under the lock. A failed script
+    retry a script that timed out on a lock, no command timeout unless `CommandTimeout` sets one, `AfterScripts` for
+    grants and seeds under the lock; `MigrationScript.FromEmbeddedResources` refuses a prefix nothing matches. A failed script
     throws `MigrationFailedException` naming it, with nothing of it applied.
 ## AgentKit.Storage
 

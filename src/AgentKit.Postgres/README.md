@@ -35,7 +35,8 @@ if (!claim.Won) return;                                        // Held, NotDue o
 try
 {
     var rows = await ReadNewAsync(claim.WindowFrom!.Value, claim.WindowTo!.Value);   // (from, to]
-    await leases.FinishAsync("moderation_webhook", claim.ClaimId!.Value);          // the mark moves to `to`
+    if (!await leases.FinishAsync("moderation_webhook", claim.ClaimId!.Value))     // the mark moves to `to`
+        return;                                                // lost the lease: the next holder posts this window
     await PostAsync(rows);
 }
 catch
@@ -62,14 +63,16 @@ catch
 - **Late commits.** A row's timestamp is its writer's transaction start, so a row dated inside a window can commit after
   the window was read. The window ends before the oldest transaction still open on this database, and at least a second
   before now, but never more than `MaxHold` (default 10 minutes) before now. A transaction whose start can't be seen
-  (another role's session without `pg_read_all_stats`, activity tracking off, a prepared transaction) holds it the whole
-  `MaxHold`. `MaxHold = TimeSpan.Zero` turns the hold off, for a worker that needs only the lease (its tick reads
-  state, not "what is new since").
+  (any session of another role, even an idle one, when the app's role lacks `pg_read_all_stats`; activity tracking
+  off; a prepared transaction) holds it the whole `MaxHold`, so grant the app's role `pg_read_all_stats`, or an open
+  psql or monitoring session as the owner keeps every poller `MaxHold` behind. `MaxHold = TimeSpan.Zero` turns the
+  hold off, for a worker that needs only the lease (its tick reads state, not "what is new since").
 
 ### Run-once migrator
 
 ```csharp
-var scripts = MigrationScript.FromEmbeddedResources(typeof(Program).Assembly, "migrations/");
+// csproj: <EmbeddedResource Include="Migrations\*.sql" LogicalName="migrations/%(Filename)%(Extension)" />
+var scripts = MigrationScript.FromEmbeddedResources(typeof(Program).Assembly, "migrations/");   // throws when none match
 await Migrator.RunAsync(ownerConnectionString, scripts, new MigratorOptions
 {
     LockTimeout = TimeSpan.FromSeconds(5),       // per attempt, per script
@@ -84,12 +87,16 @@ await Migrator.RunAsync(ownerConnectionString, scripts, new MigratorOptions
 - **A failed script** throws `MigrationFailedException` naming it (`Script`), the database's error inside. Scripts
   before it stay applied; it and every script after it are unapplied, and the next start begins with it.
 - **One migrator at a time.** A session-level advisory lock (`LockKey`, default `MigratorOptions.DefaultLockKey`)
-  keeps two processes from migrating at once: the second waits, then finds the scripts applied. The migrator opens its
-  own unpooled connection, so a cancelled or failed start never leaves the lock on a pooled session.
+  keeps two processes from migrating at once: the second waits, with no time limit, then finds the scripts applied.
+  The migrator opens its own unpooled connection, so a cancelled or failed start never leaves the lock on a pooled
+  session.
 - **Bounded lock waits.** `LockTimeout` bounds how long one attempt of a script waits for a table lock (`SET LOCAL
   lock_timeout`), so a script queued behind a long transaction doesn't block every query on its table. A timed-out
   attempt rolls back whole; `LockRetryFor` tries it again with backoff until then. The wait for the advisory lock
   itself isn't bounded by either.
+- **No command timeout** by default: Npgsql's 30 s would end the wait behind another process's migrations, or a long
+  backfill, part way. `CommandTimeout` sets one for a host that wants its start to give up. A timeout or a lost
+  connection is a `MigrationFailedException` like any other failure.
 - **`AfterScripts`** runs on every start, on the migrator's connection, still under the lock: grants, the app's role,
   seed rows.
 - Two scripts with one name are refused before anything runs.

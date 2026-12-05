@@ -55,7 +55,8 @@ public sealed record LeaseOptions
     /// How far behind the database's <c>now()</c> the window's end may be held, at most, while a transaction older than
     /// it is open. A row's timestamp is its writer's transaction start, so a row dated inside a window can commit after
     /// the window was read: the window ends before the oldest open transaction, and at least a second before now. A
-    /// transaction whose start can't be seen (another role's, untracked, prepared) holds it the whole way. Default 10
+    /// transaction whose start can't be seen (any session of another role, even idle, unless the app's role has
+    /// pg_read_all_stats; untracked; prepared) holds it the whole way. Default 10
     /// minutes. <see cref="TimeSpan.Zero"/>: the window ends at now and open transactions aren't waited for, for a worker
     /// that needs only the lease (its tick reads state, not "what is new since"). Otherwise at least one second.
     /// </summary>
@@ -108,10 +109,11 @@ public sealed class WorkerLeases
         await using var tx = await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
 
         // Taken first: every claim's write happens under it, so no claimer waits on another claimer's uncommitted row.
-        await using (var lockCmd = new NpgsqlCommand("SELECT pg_try_advisory_xact_lock(hashtext(@key), hashtext(@table))", conn, tx))
+        // The second key is a constant, as Echo of Dreams' fn_claim_worker_cursor_window takes it, so the two skip each
+        // other during a deploy that runs both; one worker key means one worker, whatever the table.
+        await using (var lockCmd = new NpgsqlCommand("SELECT pg_try_advisory_xact_lock(hashtext(@key), hashtext('worker_cursor'))", conn, tx))
         {
             lockCmd.Parameters.AddWithValue("key", workerKey);
-            lockCmd.Parameters.AddWithValue("table", _tableName);
             if (!(bool)(await lockCmd.ExecuteScalarAsync(ct).ConfigureAwait(false))!) return new LeaseClaim(LeaseStatus.Held);
         }
 
