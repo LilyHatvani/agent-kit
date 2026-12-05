@@ -1,0 +1,59 @@
+{
+  "name": "@dream-agent-kit/tooling",
+  "version": "0.1.0-dev",
+  "description": "Host-agnostic release tooling: a Railway CLI wrapper that never prints secrets, a ship-gate core (pin a sha, run named steps, record a receipt), bundle budgets and a WCAG contrast check over theme tokens.",
+  "license": "MIT",
+  "author": "Lenka Scherfel",
+  "homepage": "https://github.com/LilyHatvani/agent-kit/tree/develop/packages/tooling#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/LilyHatvani/agent-kit.git",
+    "directory": "packages/tooling"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=22.14.0"
+  },
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./src/index.d.ts",
+      "default": "./src/index.js"
+    },
+    "./railway": {
+      "types": "./src/railway.d.ts",
+      "default": "./src/railway.js"
+    },
+    "./ship-gate": {
+      "types": "./src/ship-gate.d.ts",
+      "default": "./src/ship-gate.js"
+    },
+    "./bundle-budget": {
+      "types": "./src/bundle-budget.d.ts",
+      "default": "./src/bundle-budget.js"
+    },
+    "./contrast": {
+      "types": "./src/contrast.d.ts",
+      "default": "./src/contrast.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "bin": {
+    "agentkit-railway": "bin/agentkit-railway.js",
+    "agentkit-ship-gate": "bin/agentkit-ship-gate.js",
+    "agentkit-bundle-budget": "bin/agentkit-bundle-budget.js",
+    "agentkit-contrast": "bin/agentkit-contrast.js"
+  },
+  "files": [
+    "src",
+    "bin",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test \"test/*.test.js\""
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

@@ -87,3 +87,59 @@ jobs:
           user: ${{ vars.NUGET_USER }}
       - name: Push packages
         run: dotnet nuget push "artifacts/*.nupkg" --api-key "${{ steps.login.outputs.NUGET_API_KEY }}" --source https://api.nuget.org/v3/index.json --skip-duplicate
+
+  npm:
+    name: npm packages (test and pack)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm test --workspaces
+      # The same version as the NuGet packages: 0.1.<run number>, stamped at pack time; the tree stays 0.1.0-dev.
+      - run: npm version "0.1.${AGENTKIT_BUILD_NUMBER}" --no-git-tag-version --workspaces
+      - run: mkdir -p artifacts && npm pack --workspaces --pack-destination artifacts
+      - uses: actions/upload-artifact@v4
+        with:
+          name: npm-packages
+          path: artifacts/*.tgz
+          if-no-files-found: error
+
+  npm-publish:
+    name: publish to npm
+    needs: npm
+    # npm Trusted Publishing, no stored token: npm trusts this workflow through GitHub's OIDC token, under each package's
+    # trusted publisher (LilyHatvani / agent-kit / ci.yml). The repository variable NPM_PUBLISH switches it on; unset,
+    # this job is skipped. Provenance is attested on every publish.
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/develop' && vars.NPM_PUBLISH != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: npm-packages
+          path: artifacts
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - name: npm 11.5.1 or later (trusted publishing)
+        run: |
+          node -e "const [a,b,c]=process.argv[1].split('.').map(Number);process.exit(a>11||(a===11&&(b>5||(b===5&&c>=1)))?0:1)" "$(npm --version)" || npm install -g npm@^11.5.1
+          npm --version
+      - name: Publish packages (a version already on npm is skipped)
+        run: |
+          for tgz in artifacts/*.tgz; do
+            read -r name version < <(tar -xOzf "$tgz" package/package.json | node -e "const p=JSON.parse(require('fs').readFileSync(0,'utf8'));console.log(p.name,p.version)")
+            if [ -n "$(npm view "$name@$version" version 2>/dev/null || true)" ]; then
+              echo "$name@$version is already on npm: skipped"
+              continue
+            fi
+            npm publish "$tgz" --provenance --access public
+          done

@@ -40,3 +40,9 @@ desktop.ini
 
 # Logs
 *.log
+
+# npm
+node_modules/
+*.tgz
+# an npm package's bin/ holds its command-line entry points, not build output
+!packages/*/bin/

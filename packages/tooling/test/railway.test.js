@@ -1,0 +1,97 @@
+import assert from 'node:assert/strict';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { createRailway, passthrough, railwayArgs, redact, redactArgs, RailwayError, resolveRailwayBinary } from '../src/railway.js';
+
+const TOKEN = 'rw_live_0123456789abcdef';
+const SECRET_VALUE = 'postgres://user:hunter2-very-secret@db:5432/app';
+
+test('the binary is `railway` off Windows and the real railway.exe under the global npm root on it', () => {
+  assert.equal(resolveRailwayBinary({ platform: 'linux' }), 'railway');
+  const root = join('C:', 'npm', 'global');
+  const want = join(root, '@railway', 'cli', 'bin', 'railway.exe');
+  assert.equal(resolveRailwayBinary({ platform: 'win32', npmRoot: () => `${root}\n`, exists: (p) => p === want }), want);
+  assert.throws(() => resolveRailwayBinary({ platform: 'win32', npmRoot: () => root, exists: () => false }), /npm install -g @railway\/cli/);
+});
+
+test('arguments get --json and the scope once, never twice', () => {
+  assert.deepEqual(railwayArgs(['service', 'list'], { project: 'p1', environment: 'staging' }), ['service', 'list', '--json', '-p', 'p1', '-e', 'staging']);
+  assert.deepEqual(railwayArgs(['variables', '-s', 'api', '--json'], { project: 'p1', service: 'web' }), ['variables', '-s', 'api', '--json', '-p', 'p1']);
+  assert.deepEqual(railwayArgs(['up', '--service=api'], { service: 'web', json: false }), ['up', '--service=api']);
+});
+
+test('redaction replaces every secret, longest first, and keeps only a key from KEY=value arguments', () => {
+  assert.equal(redact(`a ${TOKEN} b ${TOKEN}`, [TOKEN, 'rw_live', null]), 'a [redacted] b [redacted]');
+  assert.equal(redact('abc', ['abc'.slice(0, 2)]), 'abc', 'a secret under 4 characters is ignored');
+  assert.deepEqual(redactArgs(['variables', '--set', `DATABASE_URL=${SECRET_VALUE}`, '-s', 'api']), ['variables', '--set', 'DATABASE_URL=[redacted]', '-s', 'api']);
+});
+
+/** A fake CLI: records each call and answers from `answer(args)`. */
+function fakeExec(answer) {
+  const calls = [];
+  const exec = async (binary, args, options) => {
+    calls.push({ binary, args, options });
+    return answer(args);
+  };
+  return { calls, exec };
+}
+
+test('json() runs the bound scope with --json and returns the parsed answer', async () => {
+  const { calls, exec } = fakeExec(() => ({ stdout: '[{"id":"s1","name":"api"}]' }));
+  const railway = createRailway({ binary: 'railway', project: 'p1', environment: 'staging', exec, env: {} });
+  assert.deepEqual(await railway.json(['deployment', 'list'], { service: 's1' }), [{ id: 's1', name: 'api' }]);
+  assert.deepEqual(calls[0].args, ['deployment', 'list', '--json', '-p', 'p1', '-e', 'staging', '-s', 's1']);
+  assert.equal(calls[0].options.timeout, 60_000);
+});
+
+test('a failed call names the command and stderr, with the token and KEY=value redacted and stdout never shown', async () => {
+  const { exec } = fakeExec(() => {
+    const error = Object.assign(new Error(`Command failed: railway ... ${SECRET_VALUE}`), { code: 1, stdout: SECRET_VALUE, stderr: `\nUnauthorized: token ${TOKEN} rejected\nmore` });
+    throw error;
+  });
+  const railway = createRailway({ binary: 'railway', exec, env: { RAILWAY_TOKEN: TOKEN } });
+  await assert.rejects(railway.json(['variables', '--set', `DATABASE_URL=${SECRET_VALUE}`]), (error) => {
+    assert.ok(error instanceof RailwayError);
+    assert.equal(error.message, 'railway variables --set DATABASE_URL=[redacted] --json failed: Unauthorized: token [redacted] rejected');
+    assert.ok(!error.message.includes(SECRET_VALUE) && !error.message.includes(TOKEN));
+    return true;
+  });
+});
+
+test('an answer that is not JSON is reported by size, never by content', async () => {
+  const { exec } = fakeExec(() => ({ stdout: `DATABASE_URL=${SECRET_VALUE}` }));
+  const railway = createRailway({ binary: 'railway', exec, env: {} });
+  await assert.rejects(railway.json(['variables']), (error) => {
+    assert.match(error.message, /^railway variables --json printed no JSON \(\d+ bytes, not shown\)$/);
+    assert.ok(!error.message.includes('hunter2'));
+    return true;
+  });
+});
+
+test('a timed-out call says so', async () => {
+  const { exec } = fakeExec(() => {
+    throw Object.assign(new Error('killed'), { killed: true, signal: 'SIGTERM', stderr: '' });
+  });
+  await assert.rejects(createRailway({ binary: 'railway', exec, env: {}, timeoutMs: 5 }).json(['status']), /timed out after 5 ms/);
+});
+
+test('variables() returns only the keys asked for; variableNames() returns names and no value', async () => {
+  const { exec } = fakeExec(() => ({ stdout: JSON.stringify({ ASPNETCORE_ENVIRONMENT: 'Staging', DATABASE_URL: SECRET_VALUE, JWT_KEY: 'k'.repeat(40) }) }));
+  const railway = createRailway({ binary: 'railway', exec, env: {} });
+  assert.deepEqual(await railway.variables({ service: 'api', keys: ['ASPNETCORE_ENVIRONMENT', 'MISSING'] }), { ASPNETCORE_ENVIRONMENT: 'Staging' });
+  const names = await railway.variableNames({ service: 'api' });
+  assert.deepEqual(names, ['ASPNETCORE_ENVIRONMENT', 'DATABASE_URL', 'JWT_KEY']);
+});
+
+test('passthrough runs the binary with the terminal attached and env._ set to it, and returns its status', () => {
+  let seen;
+  const spawn = (binary, args, options) => {
+    seen = { binary, args, options };
+    return { status: 3 };
+  };
+  assert.equal(passthrough(['config', 'plan'], { binary: '/bin/railway', spawn, env: { PATH: '/bin' } }), 3);
+  assert.deepEqual(seen.args, ['config', 'plan']);
+  assert.equal(seen.options.stdio, 'inherit');
+  assert.equal(seen.options.env._, '/bin/railway');
+  assert.equal(seen.options.env.PATH, '/bin');
+});

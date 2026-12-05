@@ -22,8 +22,8 @@ small interfaces the host implements.
 | NuGet [`AgentKit.Fal`](src/AgentKit.Fal/README.md) | fal.ai's queue API (submit, status, result, cancel) as outcomes: a submit whose fate is unknown is never paid twice, the key only reaches fal or a loopback mock, and only fal's error type is kept, never its text | **built** |
 | NuGet [`AgentKit.Postgres`](src/AgentKit.Postgres/README.md) | Append-only guard, worker-cursor leases, a run-once migrator: UPDATE, DELETE and TRUNCATE refused with clear-only foreign keys, one lease holder at a time on database time with a "new since" window held behind open transactions, each script once under an advisory lock with bounded, retried lock waits | **built** |
 | NuGet [`AgentKit.Storage`](src/AgentKit.Storage/README.md) | S3 SigV4 query presigner that signs Content-Length: presigned PUT bound to a size and a type, GET with signed response overrides, path-style or virtual-hosted, an exact window from a TimeProvider | **built** |
-| npm `@agentkit/tooling` | Railway CLI wrapper, a ship-gate core, bundle budgets, a theme contrast check | planned |
-| npm `@agentkit/tokens` | Design tokens, focus rings, reduced motion | planned |
+| npm [`@dream-agent-kit/tooling`](packages/tooling/README.md) | A Railway CLI wrapper that never prints a secret, a ship-gate core (pin a sha, run the host's named steps, record a receipt), bundle budgets (absolute limits or a recorded size plus slack, lazy-only chunks, fonts) and a WCAG contrast check over a stylesheet's theme tokens | **built** |
+| npm [`@dream-agent-kit/tokens`](packages/tokens/README.md) | Neutral, themeable design tokens as CSS custom properties (the role names EoD and Relay share), one focus ring and the reduced-motion contract, with their JS half | **built** |
 
 ## AgentKit.McpOAuth in short
 
@@ -93,6 +93,9 @@ The tests are blackbox: a minimal host uses the package exactly as a product wou
 HTTP. ProviderSignIn's tests talk to stub Google and Discord servers behind the package's HttpClient; the stubs check
 the client secret, the redirect URI and the PKCE verifier as the real ones do.
 
+The npm packages are workspaces under `packages/` (plain ESM with type declarations, no dependencies, Node 22.14 or
+later); `npm ci && npm test --workspaces` runs their tests.
+
 ## Versions and publishing
 
 - **Versions.** Nobody bumps versions by hand. CI builds `0.1.<run number>`, and a local build is `0.1.0-dev`.
@@ -100,4 +103,14 @@ the client secret, the redirect URI and the PKCE verifier as the real ones do.
 - **Publishing.** A push to `develop` publishes to nuget.org through Trusted Publishing: no API key is stored; nuget.org
   trusts this repository's `ci.yml` through GitHub's OIDC token. It runs when the repository variable `NUGET_USER`
   (the nuget.org profile name) is set; otherwise the publish job is skipped and the packages stay attached to the run.
+- **npm.** The same push publishes `@dream-agent-kit/*` to npm through npm's Trusted Publishing (OIDC, no stored token,
+  provenance attested), when the repository variable `NPM_PUBLISH` is set; a version already on npm is skipped. The
+  owner's steps, once:
+  1. Publish each package once by hand, because npm keeps the trusted-publisher setting on an existing package: download
+     the `npm-packages` artifact of a green run, `npm login`, then `npm publish <tgz> --access public` for each.
+  2. On npmjs.com, each package's Settings → Trusted Publisher → GitHub Actions: `LilyHatvani` / `agent-kit` / `ci.yml`.
+     npm expires a new trusted publisher that hasn't published within 2 days: do step 4 and start a run (a push, or
+     Run workflow) the same day.
+  3. Optionally, Settings → Publishing access → "Require two-factor authentication and disallow tokens".
+  4. Set the repository variable `NPM_PUBLISH` (any value).
 - **Changes.** [CHANGELOG.md](CHANGELOG.md) lists them per package.

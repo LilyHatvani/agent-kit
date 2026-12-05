@@ -2,6 +2,35 @@
 
 Per package, newest first. Versions are `0.1.<CI run number>`; an entry names the first version that carries it.
 
+## @dream-agent-kit/tooling (npm)
+
+### Unreleased
+
+- **First release**, the first npm package in agent-kit (workspaces under `packages/`, plain ESM with type
+  declarations, no dependencies, `node --test`; CI tests and packs it as `0.1.<run>` and publishes through npm's
+  Trusted Publishing). Lifted from Relay's `scripts/` and `pwa/scripts/` and their Echo of Dreams originals; the README
+  lists where they differed and what each host changes to move over.
+  - `railway`: `resolveRailwayBinary` (the real `railway.exe` on Windows), `railwayArgs`, and `createRailway`'s
+    `json`, `variables` (only the keys asked for) and `variableNames`. A failure names the command with `KEY=value`
+    cut to its key and stderr with the Railway tokens redacted; stdout never reaches an error. Bin `agentkit-railway`.
+  - `ship-gate`: `pinSha`, `prepareWorktree` (marked, LF, refused when unmarked or inside the repository), `runGate`
+    (the host's steps in order, the first failure stops it, `retry` reports a flake), receipts per full sha reused for
+    the same base, fingerprint and key within a day and cleared before a gate, and a pid lock. Bin `agentkit-ship-gate`.
+  - `bundle-budget`: the eager payload out of index.html; absolute limits and a recorded size plus slack; lazy-only
+    chunks, fonts, a named file the build lacks. Bin `agentkit-bundle-budget`.
+  - `contrast`: CSS Color 4 colour parsing, WCAG 2.x ratios with translucent foregrounds composited, theme blocks read
+    out of a stylesheet, each pair on its worst ground with washes, unreadable colours failing. Bin `agentkit-contrast`.
+
+## @dream-agent-kit/tokens (npm)
+
+### Unreleased
+
+- **First release.** `tokens.css`: the colour roles EoD and Relay share, neutral light and dark defaults at zero
+  specificity; `focus.css`: the keyboard focus ring; `motion.css`: the reduced-motion contract (the device or
+  `data-reduced-motion`, collapsed to 0.01ms and one iteration). The JS half: `TOKEN_NAMES`, `defaults`,
+  `contrastPairs` (held by the tests), `focusRing`, `cssVar`, and `prefersReducedMotion`,
+  `setReducedMotionPreference`, `subscribeReducedMotion`, `motionSafeDuration`, `motionSafeTransition`. From EoD's
+  `shared/styles` by way of Relay's PWA.
 ## AgentKit.Postgres
 
 ### Unreleased

@@ -1,0 +1,44 @@
+{
+  "name": "@dream-agent-kit/tokens",
+  "version": "0.1.0-dev",
+  "description": "Neutral, themeable design tokens as CSS custom properties, one focus ring and a reduced-motion contract, with their JS half.",
+  "license": "MIT",
+  "author": "Lenka Scherfel",
+  "homepage": "https://github.com/LilyHatvani/agent-kit/tree/develop/packages/tokens#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/LilyHatvani/agent-kit.git",
+    "directory": "packages/tokens"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=22.14.0"
+  },
+  "sideEffects": [
+    "*.css"
+  ],
+  "exports": {
+    ".": {
+      "types": "./src/index.d.ts",
+      "default": "./src/index.js"
+    },
+    "./tokens.css": "./tokens.css",
+    "./focus.css": "./focus.css",
+    "./motion.css": "./motion.css",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "src",
+    "tokens.css",
+    "focus.css",
+    "motion.css",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test \"test/*.test.js\""
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

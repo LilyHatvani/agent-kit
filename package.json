@@ -1,0 +1,17 @@
+{
+  "name": "agent-kit",
+  "private": true,
+  "description": "The npm side of agent-kit: workspaces under packages/. Nothing is built from this manifest.",
+  "license": "MIT",
+  "type": "module",
+  "workspaces": [
+    "packages/*"
+  ],
+  "engines": {
+    "node": ">=22.14.0"
+  },
+  "scripts": {
+    "test": "npm test --workspaces",
+    "pack:all": "npm pack --workspaces --pack-destination artifacts"
+  }
+}

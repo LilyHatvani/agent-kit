@@ -1,0 +1,104 @@
+/**
+ * @dream-agent-kit/tokens: the role tokens, neutral defaults in a light and a dark theme.
+ *
+ * The names are the ones Echo of Dreams' `shared/styles/theme-variables.css` and Relay's PWA (`pwa/src/styles/tokens.css`)
+ * already use: their union, so either can move over without renaming a role. The values are deliberately plain greys
+ * with one blue accent: a product's palette stays in the product and overrides these.
+ *
+ * Every block is `:where(...)`, specificity zero, so any rule a product writes on `:root` wins whatever the import
+ * order. Override both themes: a product's `:root` block outranks the dark block below too.
+ *
+ * The dark theme applies under `:root[data-theme='dark']`, set before first paint (Relay's index.html, EoD's pre-paint
+ * snippet). `contrastPairs` (the JS export) is what these defaults are held to; @dream-agent-kit/tooling's contrast check runs
+ * it in this package's tests, and a product can run it against its own palette.
+ */
+
+:where(:root) {
+  color-scheme: light;
+
+  /* Grounds */
+  --color-bg-primary: #f5f5f6;
+  --color-bg-secondary: #ececee;
+  --color-bg-elevated: #ffffff;
+  --color-surface-default: #ffffff;
+  --color-surface-hover: #f0f0f2;
+  --color-surface-sunken: #e6e6e9;
+  --color-surface-raised: #ffffff;
+
+  /* Edges */
+  --color-border-default: #d4d4d8;
+  --color-border-strong: #71717a;
+
+  /* Text */
+  --color-text-primary: #18181b;
+  --color-text-secondary: #4b4b53;
+  --color-text-tertiary: #5a5a63;
+  --color-text-on-primary: #ffffff;
+
+  /* Accent */
+  --color-primary-main: #1f4fbf;
+  --color-primary-hover: #183e96;
+  --color-primary-tint: #e5ecfa;
+  --color-link: #1f4fbf;
+
+  /* Inverse and warning */
+  --color-inverse-bg: #18181b;
+  --color-inverse-text: #ffffff;
+  --color-warning-bg: #fff4e5;
+  --color-warning-border: #b45309;
+  --color-warning-text: #18181b;
+
+  /* Effects */
+  --color-focus: #1f4fbf;
+  --color-overlay: rgba(24, 24, 27, 0.55);
+  --color-effects-shadow: rgba(24, 24, 27, 0.18);
+
+  /* Type */
+  --font-ui: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: ui-monospace, Menlo, Consolas, monospace;
+
+  /* The focus ring (focus.css) */
+  --focus-ring-width: 2px;
+  --focus-ring-offset: 2px;
+
+  /* Motion (motion.css collapses these when motion is reduced) */
+  --duration-fast: 150ms;
+  --duration-default: 200ms;
+  --duration-slow: 300ms;
+  --easing-out: ease-out;
+}
+
+:where(:root[data-theme='dark']) {
+  color-scheme: dark;
+
+  --color-bg-primary: #0e0f12;
+  --color-bg-secondary: #15161a;
+  --color-bg-elevated: #1e1f24;
+  --color-surface-default: #17181c;
+  --color-surface-hover: #222329;
+  --color-surface-sunken: #0a0b0d;
+  --color-surface-raised: #1e1f24;
+
+  --color-border-default: #2f3038;
+  --color-border-strong: #7c7d88;
+
+  --color-text-primary: #ececef;
+  --color-text-secondary: #a9aab4;
+  --color-text-tertiary: #9a9ba6;
+  --color-text-on-primary: #0b1430;
+
+  --color-primary-main: #7ea4ff;
+  --color-primary-hover: #a9c1ff;
+  --color-primary-tint: #18264a;
+  --color-link: #7ea4ff;
+
+  --color-inverse-bg: #ececef;
+  --color-inverse-text: #17181c;
+  --color-warning-bg: #2d220f;
+  --color-warning-border: #f0a43a;
+  --color-warning-text: #ececef;
+
+  --color-focus: #9dbaff;
+  --color-overlay: rgba(0, 0, 0, 0.7);
+  --color-effects-shadow: rgba(0, 0, 0, 0.6);
+}

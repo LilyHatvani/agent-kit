@@ -1,0 +1,18 @@
+/**
+ * The keyboard focus ring: one rule, lifted from Echo of Dreams' `shared/ui/src/css/focus.css` (Relay's
+ * `pwa/src/styles/focus.css` is the same rule). Import it right after tokens.css (and after the product's palette), so
+ * a component sheet imported later can still refine the ring for one surface.
+ *
+ * `--color-focus` must hold 3 : 1 (WCAG 1.4.11) against every opaque ground a ring can sit on, in every theme; the
+ * contrast pairs in this package's JS export say which, and @dream-agent-kit/tooling's contrast check measures them. The width
+ * and offset are tokens with EoD's and Relay's 2px as their fallback.
+ */
+:focus-visible {
+  outline: var(--focus-ring-width, 2px) solid var(--color-focus);
+  outline-offset: var(--focus-ring-offset, 2px);
+}
+
+/* No ring for a mouse or touch focus: `:focus-visible` already decides when it shows. */
+:focus:not(:focus-visible) {
+  outline: none;
+}

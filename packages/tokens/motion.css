@@ -1,0 +1,52 @@
+/**
+ * The reduced-motion contract. Lifted from Echo of Dreams' `shared/ui/src/css/motion.css` (Relay's
+ * `pwa/src/styles/motion.css` is its cut-down copy). Import it LAST, after every other stylesheet.
+ *
+ * 1. Nonessential transitions and repeated decorative animation stop.
+ * 2. Nothing is hidden and nothing stalls. Animations collapse to an instant, not removed, so what animates in still
+ *    ends up visible and every animationend / transitionend listener still fires. The duration and the iteration count
+ *    only work as a PAIR: `infinite x 0.01ms` never ends, and a 0s animation does not fire animationend in some engines.
+ * 3. Status feedback survives without motion: a spinner that stops is still a labelled role="status".
+ *
+ * Two sources, either one reduces: the device (`prefers-reduced-motion: reduce`) and a stored preference
+ * (`:root[data-reduced-motion='reduce']`, written before first paint and by `setReducedMotionPreference`). Reduction
+ * only ever adds: there is no attribute value that allows motion a device asked to reduce.
+ *
+ * The media block and the attribute block carry the same declarations in the same order (only the selectors
+ * differ); this package's tests fail if they drift apart. Edit them as a pair.
+ *
+ * CSS cannot reach an explicit `behavior: 'smooth'` passed to scrollTo / scrollIntoView, `element.animate()`, or a JS
+ * timer paced to an animation: those read `prefersReducedMotion()` / `motionSafeDuration()` from the JS export.
+ */
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    animation-delay: 0ms !important;
+    transition-duration: 0.01ms !important;
+    transition-delay: 0ms !important;
+  }
+
+  * {
+    scroll-behavior: auto !important;
+  }
+}
+
+:root[data-reduced-motion='reduce'],
+:root[data-reduced-motion='reduce'] *,
+:root[data-reduced-motion='reduce'] *::before,
+:root[data-reduced-motion='reduce'] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  animation-delay: 0ms !important;
+  transition-duration: 0.01ms !important;
+  transition-delay: 0ms !important;
+}
+
+:root[data-reduced-motion='reduce'],
+:root[data-reduced-motion='reduce'] * {
+  scroll-behavior: auto !important;
+}
