@@ -22,6 +22,7 @@ small interfaces the host implements.
 | NuGet [`AgentKit.Fal`](src/AgentKit.Fal/README.md) | fal.ai's queue API (submit, status, result, cancel) as outcomes: a submit whose fate is unknown is never paid twice, the key only reaches fal or a loopback mock, and only fal's error type is kept, never its text | **built** |
 | NuGet [`AgentKit.Postgres`](src/AgentKit.Postgres/README.md) | Append-only guard, worker-cursor leases, a run-once migrator: UPDATE, DELETE and TRUNCATE refused with clear-only foreign keys, one lease holder at a time on database time with a "new since" window held behind open transactions, each script once under an advisory lock with bounded, retried lock waits | **built** |
 | NuGet [`AgentKit.Storage`](src/AgentKit.Storage/README.md) | S3 SigV4 query presigner that signs Content-Length: presigned PUT bound to a size and a type, GET with signed response overrides, path-style or virtual-hosted, an exact window from a TimeProvider | **built** |
+| NuGet [`AgentKit.Embeddings`](src/AgentKit.Embeddings/README.md) | The OpenAI-compatible embeddings call (OpenAI, Qwen through DashScope, a local model) as outcomes: unit vectors in input order or a reason with the provider's Retry-After, the key only to the configured https base or a loopback literal, no redirect followed, no provider text kept; cosine similarity and a text hash | **built** |
 | npm [`@dream-agent-kit/tooling`](packages/tooling/README.md) | A Railway CLI wrapper that never prints a secret, bundle budgets (absolute limits or a recorded size plus slack, lazy-only chunks, fonts) and a WCAG contrast check over a stylesheet's theme tokens. The ship-gate core is planned, not in 0.1: a crash-safe lock and a safe worktree reset on Windows need their own design | **built** |
 | npm [`@dream-agent-kit/tokens`](packages/tokens/README.md) | Neutral, themeable design tokens as CSS custom properties (the role names EoD and Relay share), one focus ring and the reduced-motion contract, with their JS half | **built** |
 
@@ -85,8 +86,8 @@ dotnet test --project tests/AgentKit.McpOAuth.Tests
 dotnet test --project tests/AgentKit.ProviderSignIn.Tests
 ```
 
-Secrets, Push, Fetch, Social, Channels, Fal and Storage need no database: `dotnet test --project tests/AgentKit.Secrets.Tests` (and
-`.Push.`, `.Fetch.`, `.Social.`, `.Channels.`, `.Fal.`, `.Storage.`). Social's tests fake the four networks behind the package's HttpClients; nothing
+Secrets, Push, Fetch, Social, Channels, Fal, Storage and Embeddings need no database: `dotnet test --project tests/AgentKit.Secrets.Tests` (and
+`.Push.`, `.Fetch.`, `.Social.`, `.Channels.`, `.Fal.`, `.Storage.`, `.Embeddings.`). Embeddings' tests run a fake provider on 127.0.0.1. Social's tests fake the four networks behind the package's HttpClients; nothing
 leaves the process.
 
 The tests are blackbox: a minimal host uses the package exactly as a product would, and every assertion goes through

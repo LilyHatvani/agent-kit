@@ -12,6 +12,7 @@
     <Project Path="src/AgentKit.Fal/AgentKit.Fal.csproj" />
     <Project Path="src/AgentKit.Postgres/AgentKit.Postgres.csproj" />
     <Project Path="src/AgentKit.Storage/AgentKit.Storage.csproj" />
+    <Project Path="src/AgentKit.Embeddings/AgentKit.Embeddings.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/AgentKit.McpOAuth.Tests/AgentKit.McpOAuth.Tests.csproj" />
@@ -26,5 +27,6 @@
     <Project Path="tests/AgentKit.Fal.Tests/AgentKit.Fal.Tests.csproj" />
     <Project Path="tests/AgentKit.Postgres.Tests/AgentKit.Postgres.Tests.csproj" />
     <Project Path="tests/AgentKit.Storage.Tests/AgentKit.Storage.Tests.csproj" />
+    <Project Path="tests/AgentKit.Embeddings.Tests/AgentKit.Embeddings.Tests.csproj" />
   </Folder>
 </Solution>

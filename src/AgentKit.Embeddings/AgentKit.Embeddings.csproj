@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>AgentKit.Embeddings</RootNamespace>
+    <IsPackable>true</IsPackable>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <PackageId>AgentKit.Embeddings</PackageId>
+    <Description>The OpenAI-compatible embeddings call (OpenAI, Qwen through DashScope, local servers) as outcomes, never exceptions: one text or a batch in, unit-length vectors out, or a reason with the provider's Retry-After. The key only goes to the configured https base URL or a loopback IP literal, no redirect is followed, and the provider's text is never kept. Cosine similarity and a text hash for staleness included.</Description>
+    <PackageTags>embeddings;openai;dashscope;qwen;vectors;cosine-similarity;http</PackageTags>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="README.md" Pack="true" PackagePath="\" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The answer's reading and the loopback rule are tested on their own. -->
+    <InternalsVisibleTo Include="AgentKit.Embeddings.Tests" />
+  </ItemGroup>
+
+</Project>
