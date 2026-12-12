@@ -47,7 +47,21 @@ public sealed class FakeEmbeddingProvider : IAsyncDisposable
 
     public string BaseUrl { get; private set; } = "";
 
+    /// <summary>When set, answers every request instead of <see cref="Mode"/> (after the request is recorded).</summary>
+    public Func<HttpContext, string[], Task>? Custom { get; set; }
+
+    /// <summary>Every request's headers, as they arrived (name → value).</summary>
+    public ConcurrentQueue<Dictionary<string, string>> Headers { get; } = new();
+
+    /// <summary>Another server, on 127.0.0.2: where a hostile redirect points. It counts every request it gets.</summary>
+    public string OtherHost { get; private set; } = "";
+
+    /// <summary>How many requests reached <see cref="OtherHost"/>.</summary>
+    public int OtherHostHits => Volatile.Read(ref _otherHostHits);
+
+    private int _otherHostHits;
     private WebApplication? _app;
+    private WebApplication? _other;
 
     private static readonly double[] OneNumber = [1.0];
 
@@ -77,6 +91,15 @@ public sealed class FakeEmbeddingProvider : IAsyncDisposable
         await app.StartAsync();
         fake._app = app;
         fake.BaseUrl = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single() + "/v1";
+
+        var other = WebApplication.CreateSlimBuilder();
+        other.WebHost.UseUrls("http://127.0.0.2:0");
+        other.Logging.ClearProviders();
+        var otherApp = other.Build();
+        otherApp.Run(ctx => { Interlocked.Increment(ref fake._otherHostHits); ctx.Response.StatusCode = 500; return Task.CompletedTask; });
+        await otherApp.StartAsync();
+        fake._other = otherApp;
+        fake.OtherHost = otherApp.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
         return fake;
     }
 
@@ -86,6 +109,12 @@ public sealed class FakeEmbeddingProvider : IAsyncDisposable
         var model = body["model"]?.GetValue<string>();
         var inputs = body["input"]!.AsArray().Select(i => i!.GetValue<string>()).ToArray();
         Requests.Enqueue((ctx.Request.Headers.Authorization.ToString(), model, inputs));
+        Headers.Enqueue(ctx.Request.Headers.ToDictionary(h => h.Key, h => h.Value.ToString(), StringComparer.OrdinalIgnoreCase));
+        if (Custom is { } custom)
+        {
+            await custom(ctx, inputs);
+            return Results.Empty;
+        }
         switch (Mode)
         {
             case Behaviour.Down: return Results.StatusCode(503);
@@ -107,6 +136,42 @@ public sealed class FakeEmbeddingProvider : IAsyncDisposable
             ["object"] = "embedding", ["index"] = i, ["embedding"] = new JsonArray(VectorOf(text, model).Select(x => (JsonNode)x).ToArray()),
         }).ToArray());
         return Results.Json(new JsonObject { ["object"] = "list", ["data"] = data, ["model"] = model });
+    }
+
+    /// <summary>The designed answer for <paramref name="inputs"/>, as JSON text: index i for input i, in the order <paramref name="order"/> gives (default: input order).</summary>
+    public static string AnswerFor(string[] inputs, IEnumerable<int>? order = null) =>
+        new JsonObject
+        {
+            ["object"] = "list",
+            ["data"] = new JsonArray((order ?? Enumerable.Range(0, inputs.Length)).Select(i => (JsonNode)new JsonObject
+            {
+                ["index"] = i, ["embedding"] = new JsonArray(VectorOf(inputs[i]).Select(x => (JsonNode)x).ToArray()),
+            }).ToArray()),
+        }.ToJsonString();
+
+    /// <summary>Writes <paramref name="json"/> with <paramref name="status"/>.</summary>
+    public static Task Write(HttpContext ctx, string json, int status = 200)
+    {
+        ctx.Response.StatusCode = status;
+        ctx.Response.ContentType = "application/json";
+        return ctx.Response.WriteAsync(json);
+    }
+
+    /// <summary>Starts a body and then sends a space every 50 ms until the client goes away.</summary>
+    public static async Task Drip(HttpContext ctx, string start = "{")
+    {
+        await ctx.Response.WriteAsync(start, ctx.RequestAborted);
+        try
+        {
+            while (!ctx.RequestAborted.IsCancellationRequested)
+            {
+                await ctx.Response.WriteAsync(" ", ctx.RequestAborted);
+                await ctx.Response.Body.FlushAsync(ctx.RequestAborted);
+                await Task.Delay(50, ctx.RequestAborted);
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (IOException) { }
     }
 
     /// <summary>The designed vector of a text (not normalised: the client normalises what it receives).</summary>
@@ -134,5 +199,6 @@ public sealed class FakeEmbeddingProvider : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         if (_app is not null) await _app.DisposeAsync();
+        if (_other is not null) await _other.DisposeAsync();
     }
 }

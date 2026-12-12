@@ -132,6 +132,9 @@ public sealed class EmbeddingsClientTests : IAsyncLifetime
     [InlineData("ftp://127.0.0.1/v1")]
     [InlineData("https://user:pass@embeddings.example/v1")]
     [InlineData("https://embeddings.example/v1?key=1")]
+    [InlineData("https://embeddings.example/v1#part")]
+    [InlineData("https://@embeddings.example/v1")]
+    [InlineData("http://@127.0.0.1:8080/v1")]
     public void ABaseUrlThatIsNotHttpsOrLoopback_IsRefusedAtConstruction(string url)
     {
         Assert.NotNull(EmbeddingsClient.Refusal(new Uri(url)));
@@ -142,6 +145,7 @@ public sealed class EmbeddingsClientTests : IAsyncLifetime
     [InlineData("https://dashscope-intl.aliyuncs.com/compatible-mode/v1")]
     [InlineData("http://127.0.0.1:11434/v1")]
     [InlineData("http://[::1]:8080/v1")]
+    [InlineData("http://[::ffff:127.0.0.1]:8080/v1")]
     public void HttpsOrALoopbackLiteral_IsAccepted(string url) => Assert.Null(EmbeddingsClient.Refusal(new Uri(url)));
 
     [Fact]
