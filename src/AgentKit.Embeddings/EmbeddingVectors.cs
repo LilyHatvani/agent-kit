@@ -19,7 +19,12 @@ public static class EmbeddingVectors
         return r;
     }
 
-    /// <summary>The cosine similarity of two unit vectors of one length: their dot product, -1 to 1.</summary>
+    /// <summary>
+    /// The dot product of two vectors of one length: their cosine similarity, -1 to 1, when both are unit length (as every
+    /// vector the client returns is); for any other vector it is just the dot product. A NaN in either gives NaN. The SIMD
+    /// path (used where the hardware has it) and the scalar one add in a different order, so the last bits may differ between
+    /// machines: compare with a tolerance, never for equality.
+    /// </summary>
     /// <exception cref="ArgumentException">The lengths differ.</exception>
     public static double Cosine(ReadOnlySpan<float> a, ReadOnlySpan<float> b)
     {
@@ -38,7 +43,12 @@ public static class EmbeddingVectors
         return sum;
     }
 
-    /// <summary>SHA-256 of the text as UTF-8: equal for equal texts, so a host knows a vector is stale without keeping the text twice.</summary>
+    /// <summary>
+    /// SHA-256 of the text as UTF-8 (32 bytes): equal for equal texts, so a host knows a vector is stale without keeping the
+    /// text twice. Stable across platforms and versions. The text is hashed as it is: no line-ending or Unicode
+    /// normalisation (<c>"a\r\nb"</c> and <c>"a\nb"</c>, or a composed and a decomposed é, hash differently), and a lone
+    /// surrogate is encoded as U+FFFD, so two texts that differ only in which lone surrogate they hold hash alike.
+    /// </summary>
     /// <exception cref="ArgumentNullException"><paramref name="text"/> is null.</exception>
     public static byte[] TextHash(string text)
     {
