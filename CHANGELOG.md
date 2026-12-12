@@ -6,6 +6,50 @@ Per package, newest first. Versions are `0.1.<CI run number>`; an entry names th
 
 ### Unreleased
 
+Hardening after an adversarial review of 0.1.21. The API changes are additive.
+
+- **Behaviour changes.**
+  - **The timeout bounds the whole call**, every batch and the reading and parsing of every answer, where it bounded each
+    request (10 texts at batch size 2 with a 1 s timeout could take 4.5 s). The option, the README and the per-call
+    argument now all mean this.
+  - **An answer too large to read is `ProviderError`** with `Detail = "answer_too_large"` and its status, where it was
+    `Unreachable`. The read cap now follows the request: `texts × MaxDimensions × 32 bytes + 64 KiB`, at most 64 MiB.
+  - **A non-2xx answer's body is no longer read**: it is judged by its status alone. A 429 whose body drips keeps its
+    `Retry-After` (it became `Timeout`); a 401 with a huge body is `Unauthorized` (it became `Unreachable`, which a caller
+    retries for ever).
+- **Fixed:** a broken compressed answer (gzip, deflate, br) threw `InvalidDataException` or `InvalidOperationException`
+  out of the client, and a 199 KiB gzip answer was inflated to 248 MiB. Nothing is decompressed now (no
+  `Accept-Encoding` is sent; a compressed answer is `ProviderError`, `malformed`), and any failure of a host's own
+  `Transport` while sending or reading is an outcome, never an exception.
+- **Fixed:** `EmbeddingsClientOptions.ToString()` printed the API key; it prints `ApiKey = ***`.
+- **Fixed:** vector length was unbounded and parsing ran past the timeout (a 33,000,000-number vector came back `Ok`
+  after 5.4 s against a 1.5 s timeout, having allocated 1.48 GB). `EmbeddingsClientOptions.MaxDimensions` (default
+  `EmbeddingsClient.DefaultMaxDimensions`, 8,192) refuses a longer vector before it is allocated (`ProviderError`,
+  `too_many_dimensions`), and parsing runs under the call's deadline.
+- **Fixed:** a timeout of 60 days or `TimeSpan.MaxValue` was accepted and then threw on every call; a timeout above
+  `EmbeddingsClient.MaxTimeout` (10 minutes) is now refused with `ArgumentOutOfRangeException`, at construction and per
+  call.
+- **Fixed:** `Retry-After: 2147483647` gave 24,855 days; `RetryAfter` is at most `EmbeddingsClient.MaxRetryAfter` (an
+  hour), and a 503 carries it too.
+- **Fixed:** `Ok` reported 200 whatever the provider said; it reports the provider's status. An `index` that is present
+  but not an integer was read by position; it is `bad_index`. A base URL with an empty user (`https://@host/`) was
+  accepted; it is refused, as AgentKit.Fal's rule does.
+- **Added:** `EmbeddingsResult.Detail` (a fixed token from `EmbeddingsDetail`, never the provider's text, also in the log
+  line) and `EmbeddingsResult.RequestedDimensions`: a provider that ignores `dimensions` still answers `Ok` with the
+  vectors as they came, and says so (`dimensions_ignored`, one log line).
+- **Docs:** `TextHash` (SHA-256 of UTF-8, no normalisation, lone surrogates as U+FFFD), `Cosine` (the dot product; NaN
+  propagates; SIMD and scalar may round differently), a call after `Dispose` throws `ObjectDisposedException`, a byte
+  order mark before the JSON is `malformed`. What Relay changes to move over is now in
+  [docs/embeddings-relay-migration.md](docs/embeddings-relay-migration.md), not in the packed README.
+- **Tests:** 63 cases added: each fix above, and the README's claims that had none (the read cap, a duplicated
+  property, non-finite values, a zero vector, two batches of different lengths, 403 and 408, `Retry-After` as a date, a
+  fragment and an empty user refused, an IPv4-mapped loopback accepted, no cookies, a `Log` that throws, the "said once"
+  rule starting over after an Ok, a host's `Transport` not disposed, `WrapTransport`, the `TimeProvider` running the
+  timeout, every 3xx to another host with no request reaching it, a shuffled `index`); the loopback rule's cases now
+  state the expected answer as well as Fal's agreement.
+
+### 0.1.21
+
 - **First release.** `EmbeddingsClient` (`IEmbeddingsClient`) over `EmbeddingsClientOptions` (base URL, key, model,
   optional `dimensions`, timeout, batch size, `TimeProvider`, log, transport): the OpenAI-compatible
   `POST {base}/embeddings`, one text (`EmbedOneAsync`) or a batch (`EmbedAsync`, sent `BatchSize` at a time, in turn),
@@ -15,10 +59,9 @@ Per package, newest first. Versions are `0.1.<CI run number>`; an entry names th
   the base URL, which is https or a loopback IP literal (a local model); no redirect is followed and no provider text
   or key is kept or logged. `EmbeddingVectors`: `Normalised`, `Cosine`, `TextHash`. Not built on AgentKit.Fetch, which
   refuses the loopback address an owner's local model needs; `Transport` takes Fetch's handler where a host wants it.
-  Lifted from Relay's embeddings kit; the README lists what changed on the way (the per-call timeout now comes before
-  the `CancellationToken`) and what Relay changes to move over. DashScope's compatible mode
-  (`https://dashscope-intl.aliyuncs.com/compatible-mode/v1`, `text-embedding-v4`) is named only as an example; no real
-  provider was called from the build environment, only the tests' fake on loopback.
+  Lifted from Relay's embeddings kit; the per-call timeout now comes before the `CancellationToken`. DashScope's
+  compatible mode (`https://dashscope-intl.aliyuncs.com/compatible-mode/v1`, `text-embedding-v4`) is named only as an
+  example; no real provider was called from the build environment, only the tests' fake on loopback.
 
 ## @dream-agent-kit/tooling (npm)
 
