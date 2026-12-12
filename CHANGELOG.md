@@ -2,6 +2,24 @@
 
 Per package, newest first. Versions are `0.1.<CI run number>`; an entry names the first version that carries it.
 
+## AgentKit.Embeddings
+
+### Unreleased
+
+- **First release.** `EmbeddingsClient` (`IEmbeddingsClient`) over `EmbeddingsClientOptions` (base URL, key, model,
+  optional `dimensions`, timeout, batch size, `TimeProvider`, log, transport): the OpenAI-compatible
+  `POST {base}/embeddings`, one text (`EmbedOneAsync`) or a batch (`EmbedAsync`, sent `BatchSize` at a time, in turn),
+  each with an optional per-call timeout. `EmbeddingsResult` is `Ok` with one unit-length vector per text in input
+  order, or `Timeout`, `RateLimited` (with the provider's `Retry-After`), `Unauthorized`, `BadRequest`,
+  `ProviderError` or `Unreachable`, never an exception; only the caller's own cancellation throws. The key goes only to
+  the base URL, which is https or a loopback IP literal (a local model); no redirect is followed and no provider text
+  or key is kept or logged. `EmbeddingVectors`: `Normalised`, `Cosine`, `TextHash`. Not built on AgentKit.Fetch, which
+  refuses the loopback address an owner's local model needs; `Transport` takes Fetch's handler where a host wants it.
+  Lifted from Relay's embeddings kit; the README lists what changed on the way (the per-call timeout now comes before
+  the `CancellationToken`) and what Relay changes to move over. DashScope's compatible mode
+  (`https://dashscope-intl.aliyuncs.com/compatible-mode/v1`, `text-embedding-v4`) is named only as an example; no real
+  provider was called from the build environment, only the tests' fake on loopback.
+
 ## @dream-agent-kit/tooling (npm)
 
 ### Unreleased
